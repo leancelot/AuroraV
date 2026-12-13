@@ -3,6 +3,7 @@ package com.galaxyrio.gracelauncher
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
@@ -35,6 +36,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent.getBooleanExtra(EXTRA_EDIT_WIDGET, false)) { widgetEditRequest++; intent.removeExtra(EXTRA_EDIT_WIDGET) }
+        requestHighestRefreshRate()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -90,6 +92,28 @@ class MainActivity : ComponentActivity() {
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) appTransitions.close()
         return super.dispatchTouchEvent(event)
+    }
+
+    /**
+     * Aurora V: pede a maior taxa de atualização da tela (ex.: 120 Hz no
+     * S23 FE) para gestos e animações acompanharem o dedo sem degraus, como
+     * no Modela. É um pedido: o sistema pode limitar por bateria/temperatura,
+     * e em telas de 60 Hz nada muda.
+     */
+    private fun requestHighestRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val currentDisplay = display ?: return
+        val currentMode = currentDisplay.mode ?: return
+        val bestRate = currentDisplay.supportedModes
+            .filter {
+                it.physicalWidth == currentMode.physicalWidth &&
+                    it.physicalHeight == currentMode.physicalHeight
+            }
+            .maxOfOrNull { it.refreshRate } ?: return
+        if (bestRate <= 60f) return
+        val params = window.attributes
+        params.preferredRefreshRate = bestRate
+        window.attributes = params
     }
 
     companion object { const val EXTRA_EDIT_WIDGET = "editHomeWidget" }

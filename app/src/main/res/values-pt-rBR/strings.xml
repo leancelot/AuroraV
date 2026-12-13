@@ -46,7 +46,7 @@
     <string name="grace_action_unavailable">Esta ação está indisponível neste celular.</string>
     <string name="grace_accessibility_title">Permitir ações do sistema</string>
     <string name="grace_accessibility_description">Utilize botão Grace ou gestos na tela inicial para bloquear a tela ou abrir notificações e centro de controle. Nenhum conteúdo da tela é lido ou armazenado.</string>
-    <string name="grace_accessibility_explanation">Essas ações necessitam de permissão na acessibilidade do Android, não \"root\". Nas configurações do sistema, habilite Grace Launcher em \"aplicativos instalados\" ou \"serviços baixados\". O Grace executa ações apenas se acioná-las; não monitora sua tela ou lê suas atividades de uso. Você pode revogar acesso a qualquer momento.</string>
+    <string name="grace_accessibility_explanation">Essas ações necessitam de permissão na acessibilidade do Android, não \"root\". Nas configurações do sistema, habilite Aurora V em \"aplicativos instalados\" ou \"serviços baixados\". O Grace executa ações apenas se acioná-las; não monitora sua tela ou lê suas atividades de uso. Você pode revogar acesso a qualquer momento.</string>
     <string name="grace_accessibility_required">Requer acessibilidade para ações do sistema.</string>
     <string name="shortcuts_title">Atalhos</string>
     <string name="shortcuts_search">Pesquisar atalhos</string>
@@ -96,7 +96,6 @@
     <string name="private_space_security_required">Defina um bloqueio de tela de dispositivo para ativar a proteção de senha</string>
     <string name="private_space_unlock_edit">Desbloqueie para editar</string>
     <string name="private_space_lock">Bloquear o espaço privado</string>
-    <string name="app_name">Grace launcher</string>
     <string name="alphabet_scroller">Rolagem rápida via alfabeto</string>
     <string name="back_home">Voltar à tela inicial</string>
     <string name="jump_to_letter">Aplicativos que começam com %1$s</string>
@@ -206,11 +205,11 @@
     <string name="notification_days">%1$d d</string>
     <string name="notification_unavailable">Esta notificação não está mais disponível</string>
     <string name="notification_allow">Mostrar notificações do aplicativo</string>
-    <string name="media_service_name">Notificações e mídia do Grace Launcher</string>
+    <string name="media_service_name">Notificações e mídia do Aurora V</string>
     <string name="media_player_summary">Mostrar reproduções em sua tela inicial</string>
     <string name="media_allow_controls">Permitir notificações e mídia</string>
     <string name="media_access_required">É necessário acesso às notificação</string>
-    <string name="media_access_explanation">Ative o acesso de notificação para o Grace Launcher na próxima tela. A Grace usa-o para mostrar pré-visualizações e mensagens de notificação de aplicativos, abrir ou descartar notificações quando você escolher e controlar as sessões de mídia. Texto de notificação e ícones são mantidos apenas na memória, nunca salvos ou enviados. Você pode revogar o acesso a qualquer momento nas configurações do sistema.</string>
+    <string name="media_access_explanation">Ative o acesso de notificação para o Aurora V na próxima tela. A Grace usa-o para mostrar pré-visualizações e mensagens de notificação de aplicativos, abrir ou descartar notificações quando você escolher e controlar as sessões de mídia. Texto de notificação e ícones são mantidos apenas na memória, nunca salvos ou enviados. Você pode revogar o acesso a qualquer momento nas configurações do sistema.</string>
     <string name="media_open_settings">Abrir configurações</string>
     <string name="media_play">Reproduzir</string>
     <string name="media_pause">Pausar</string>
@@ -241,7 +240,7 @@
     <string name="lab_percentage">%1$d%%</string>
     <string name="settings_advanced_summary">Mais opções para o seu lançador</string>
     <string name="settings_about">Sobre</string>
-    <string name="settings_about_summary">Grace Launcher, atualizações e licenças</string>
+    <string name="settings_about_summary">Aurora V, atualizações e licenças</string>
     <string name="settings_open_home">Ir diretamente para tela inicial</string>
     <string name="settings_open_home_summary">Vá diretamente para tela inicial sem definir Grace como lançador padrão</string>
     <string name="settings_instant_access">Acesso instantâneo</string>
@@ -358,7 +357,7 @@
     <string name="usage_enable">Habilitar o bem-estar digital</string>
     <string name="usage_access">Acesso ao uso</string>
     <string name="usage_access_required">Permitir o acesso ao uso para mostrar tempo de tela e classificar aplicativos</string>
-    <string name="usage_access_explanation">Permitir Grace Launcher nas configurações de acesso de uso do sistema. Os tempos de uso permanecem neste dispositivo e são usados apenas para tempo de tela e pedidos de aplicativos.</string>
+    <string name="usage_access_explanation">Permitir Aurora V nas configurações de acesso de uso do sistema. Os tempos de uso permanecem neste dispositivo e são usados apenas para tempo de tela e pedidos de aplicativos.</string>
     <string name="usage_show_favorites">Mostrar uso de aplicativos em favoritos</string>
     <string name="usage_sort">Ordenar por uso de aplicativos</string>
     <string name="usage_day">Hoje</string>
@@ -476,15 +475,15 @@
     <string name="weather_settings_disabled_summary">Opcional · requer Breezy Weather</string>
     <string name="weather_settings_enable">Mostrar clima</string>
     <string name="weather_settings_enable_summary">Mostrar clima ao lado da data e na sua agenda.</string>
-    <string name="weather_settings_about">O clima embutido usa as localizações e previsões salvas em Breezy Weather. Permitir o acesso para compartilhar esses dados com Grace Launcher.</string>
+    <string name="weather_settings_about">O clima embutido usa as localizações e previsões salvas em Breezy Weather. Permitir o acesso para compartilhar esses dados com Aurora V.</string>
     <string name="weather_settings_connection">Breezy Weather</string>
     <string name="weather_settings_disabled">Ligue o clima para se conectar ao Breezy Weather.</string>
     <string name="weather_settings_loading">Verificando o Breezy Weather…</string>
     <string name="weather_settings_not_installed">Instale Breezy Weather para usar o tempo embutido. Sem ele, este recurso permanece indisponível.</string>
-    <string name="weather_settings_permission">Permita que Grace Launcher leia o clima compartilhado por Breezy Weather.</string>
+    <string name="weather_settings_permission">Permita que Aurora V leia o clima compartilhado por Breezy Weather.</string>
     <string name="weather_settings_no_locations">Adicione uma localização em Breezy Weather, em seguida, volte aqui.</string>
     <string name="weather_settings_no_data">Abra Breezy Weather e reiniciar a previsão para este local, em seguida, voltar aqui.</string>
-    <string name="weather_settings_incompatible">Consulte as atualizações do Grace Launcher e Breezy Weather para usar versões compatíveis de compartilhamento do clima.</string>
+    <string name="weather_settings_incompatible">Consulte as atualizações do Aurora V e Breezy Weather para usar versões compatíveis de compartilhamento do clima.</string>
     <string name="weather_settings_unavailable">Breezy Weather não pôde compartilhar seus dados. Abra-o para verificar a previsão, depois tente novamente.</string>
     <string name="weather_settings_ready">Conectado ao Breezy Weather.</string>
     <string name="weather_settings_update_notifier">Para atualizações automáticas: Breezy Weather → Configurações → Módulos externos → Notificações de atualização de localização → Lançador de Graça.</string>

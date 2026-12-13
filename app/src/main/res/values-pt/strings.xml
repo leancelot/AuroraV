@@ -46,7 +46,7 @@
     <string name="grace_action_unavailable">Esta ação não está disponível neste dispositivo.</string>
     <string name="grace_accessibility_title">Permitir ações do sistema</string>
     <string name="grace_accessibility_description">Utilize o botão Grace ou gestos no ecrã principal para bloquear o ecrã ou abrir notificações/centro de controlo. O conteúdo do ecrã não será analisado nem guardado.</string>
-    <string name="grace_accessibility_explanation">Estas ações precisam de acesso universal Android, não root. Nas definições do sistema, ative o Grace Launcher. Grace apenas executa a ação definida. Não lê conteúdo do ecrã nem monitoriza a sua atividade. Pode revogar o acesso a qualquer momento.</string>
+    <string name="grace_accessibility_explanation">Estas ações precisam de acesso universal Android, não root. Nas definições do sistema, ative o Aurora V. Grace apenas executa a ação definida. Não lê conteúdo do ecrã nem monitoriza a sua atividade. Pode revogar o acesso a qualquer momento.</string>
     <string name="grace_accessibility_required">Requer acesso de acessibilidade para ações do sistema.</string>
     <string name="shortcuts_title">Atalhos</string>
     <string name="shortcuts_search">Pesquisar atalhos</string>
@@ -90,13 +90,12 @@
     <string name="private_space_empty">Não existem aplicações no espaço privado</string>
     <string name="private_space_loading">A carregar espaço privado…</string>
     <string name="private_space_unavailable">Espaço privado não disponível. Por favor, tente novamente.</string>
-    <string name="private_space_default_home">Defina Grace Launcher como aplicação padrão para aceder ao espaço privado</string>
+    <string name="private_space_default_home">Defina Aurora V como aplicação padrão para aceder ao espaço privado</string>
     <string name="private_space_unsupported">O Espaço privado reque Android 15+</string>
     <string name="private_space_verify_title">Verificação de identidade</string>
     <string name="private_space_security_required">Defina um bloqueio de ecrã para ativar a proteção por palavra-passe</string>
     <string name="private_space_unlock_edit">Debloquear e editar</string>
     <string name="private_space_lock">Bloquear espaço privado</string>
-    <string name="app_name">Grace Launcher</string>
     <string name="alphabet_scroller">Deslocação por alfabeto</string>
     <string name="back_home">Voltar para o ecrã inicial</string>
     <string name="jump_to_letter">Aplicações que começam com %1$s</string>
@@ -123,7 +122,7 @@
     <string name="action_unavailable">Ação não disponível neste dispositivo</string>
     <string name="app_shortcuts">Abrir atalhos</string>
     <string name="app_actions">Ações de aplicação</string>
-    <string name="shortcut_permission">Define Grace Launcher como aplicação padrão para conseguir ver os atalhos desta aplicação.</string>
+    <string name="shortcut_permission">Define Aurora V como aplicação padrão para conseguir ver os atalhos desta aplicação.</string>
     <string name="set_default_launcher">Definir como aplicação padrão</string>
     <string name="choose_default_launcher">Escolher a aplicação padrão</string>
     <string name="shortcut_error">Não foi possível carregar ou abrir este atalho</string>
@@ -208,7 +207,7 @@
     <string name="notification_days">%1$d d</string>
     <string name="notification_unavailable">Esta notificação já não está disponível</string>
     <string name="notification_allow">Mostrar notificações das aplicações</string>
-    <string name="media_service_name">Notificações e multimédia Grace Launcher</string>
+    <string name="media_service_name">Notificações e multimédia Aurora V</string>
     <string name="media_player_summary">Mostrar reprodução no ecrã inicial</string>
     <string name="media_allow_controls">Permitir notificações e multimédia</string>
     <string name="media_access_required">Requer acesso às notificações</string>
@@ -257,8 +256,8 @@
         <item quantity="many">%1$d itens</item>
         <item quantity="other">%1$d itens</item>
     </plurals>
-    <string name="media_access_explanation">Ative o acesso às notificações no próximo ecrã. Grace Launcher utiliza esta permissão para mostrar notificações de aplicações e mensagens, abrir ou rejeitar notificações e controlar as sessões multimédia. O texto e os ícones da notificação são mantidos em memória, mas não serão guardados nem carregados para qualquer lado. Pode revogar este acesso nas definições do sistema.</string>
-    <string name="usage_access_explanation">Conceda o acesso de Grace Launcher nas definições de acesso de utilização do sistema. Os tempos de utilização permanecem neste dispositivo e apenas são para ver o tempo de utilização do ecrã e a ordenação de aplicações.</string>
+    <string name="media_access_explanation">Ative o acesso às notificações no próximo ecrã. Aurora V utiliza esta permissão para mostrar notificações de aplicações e mensagens, abrir ou rejeitar notificações e controlar as sessões multimédia. O texto e os ícones da notificação são mantidos em memória, mas não serão guardados nem carregados para qualquer lado. Pode revogar este acesso nas definições do sistema.</string>
+    <string name="usage_access_explanation">Conceda o acesso de Aurora V nas definições de acesso de utilização do sistema. Os tempos de utilização permanecem neste dispositivo e apenas são para ver o tempo de utilização do ecrã e a ordenação de aplicações.</string>
     <string name="usage_daily">Todos os dias</string>
     <string name="usage_weekly">Todas as semanas</string>
     <string name="usage_never">Nunca</string>
@@ -290,9 +289,9 @@
     <string name="lab_percentage">%1$d%%</string>
     <string name="settings_advanced_summary">Mais opções da aplicação</string>
     <string name="settings_about">Acerca</string>
-    <string name="settings_about_summary">Grace Launcher, atualizações e licenças</string>
+    <string name="settings_about_summary">Aurora V, atualizações e licenças</string>
     <string name="settings_open_home">Ir diretamente para o ecrã inicial</string>
-    <string name="settings_open_home_summary">Ir diretamente para o ecrã inicial sem definir Grace Launcher como aplicação padrão</string>
+    <string name="settings_open_home_summary">Ir diretamente para o ecrã inicial sem definir Aurora V como aplicação padrão</string>
     <string name="settings_instant_access">Acesso instantâneo</string>
     <string name="settings_calendar_agenda">Calendário e agenda</string>
     <string name="settings_calendar_agenda_summary">Mostrar próximos eventos no ecrã inicial</string>
@@ -477,7 +476,7 @@
     <string name="icon_designer_hex">Cor hexadecimal</string>
     <string name="weather_settings_enable">Mostrar meteorologia</string>
     <string name="weather_settings_connection">Breezy Weather</string>
-    <string name="weather_settings_permission">Permitir que Grace Launcher aceda aos dados Breezy Weather.</string>
+    <string name="weather_settings_permission">Permitir que Aurora V aceda aos dados Breezy Weather.</string>
     <string name="weather_settings_no_locations">Adicione uma localização em Breezy Weather e retorne aqui.</string>
     <string name="weather_settings_no_data">Aceda a Breezy Weather, atualize os dados meteorológicos desta localização e retorne aqui.</string>
     <string name="weather_settings_ready">Conectado com Breezy Weather.</string>
@@ -603,7 +602,7 @@
     <string name="icon_pack_load_failed">Não foi possível carregar os pacotes de ícones. Por favor, tente novamente.</string>
     <string name="weather_settings_loading">A consultar Breezy Weather…</string>
     <string name="weather_settings_not_installed">Deve instalar a aplicação Breezy Weather para usar esta funcionalidade. Se não o fizer, a funcionalidade ficará inativa.</string>
-    <string name="weather_settings_incompatible">Verifique se existem atualizações para Grace Launcher e/ou Breezy Weather para utilizar a comunicação entre ambas as aplicações.</string>
+    <string name="weather_settings_incompatible">Verifique se existem atualizações para Aurora V e/ou Breezy Weather para utilizar a comunicação entre ambas as aplicações.</string>
     <string name="weather_settings_unavailable">Não foi possível obter os dados meteorológicos. Aceda a Breezy Weather para ver a previsão e tente novamente.</string>
     <string name="licenses_no_results">Nenhuma biblioteca coincidente</string>
     <string name="licenses_load_failed">Não foi possível carregar as licenças.</string>
@@ -754,7 +753,7 @@
     <string name="app_list_bottom_folders">Pastas em baixo</string>
     <string name="app_list_edit">Editar lista de aplicações</string>
     <string name="app_list_grace_settings">Definições Grace</string>
-    <string name="app_list_add_grace">Grace Launcher</string>
+    <string name="app_list_add_grace">Aurora V</string>
     <string name="alphabet_show_in">Mostrar em</string>
     <string name="list_symbol_horizontal_offset">Deslocação horizontal do símbolo</string>
     <string name="alphabet_touch_area">Mostrar área de toque</string>
@@ -1000,7 +999,7 @@
     <string name="lab_popup">Pop-up</string>
     <string name="lab_swipe_dismiss">Deslizar para rejeitar</string>
     <string name="lab_dismiss_resistance">Resistência do deslize</string>
-    <string name="tasks_refresh_summary">Atualizar nas alterações Tasks.Org e ao retornar a Grace Launcher</string>
+    <string name="tasks_refresh_summary">Atualizar nas alterações Tasks.Org e ao retornar a Aurora V</string>
     <string name="calendar_open_events">Eventos em aberto</string>
     <plurals name="calendar_no_upcoming_events">
         <item quantity="one">Não existem eventos no próximo %1$d dia</item>
@@ -1021,9 +1020,9 @@
     <string name="icon_pack_description">Ícones do pacote e, se não existirem, ícones do sistema. Os designs por aplicação têm prioridade.</string>
     <string name="icon_pack_unavailable">Pacote de ícones indisponível · a utilizar ícones do sistema</string>
     <string name="icon_pack_missing">%1$s não está disponível. Serão utilizados outros pacotes de ícones ativos ou do sistema.</string>
-    <string name="weather_settings_about">A meteorologia nativa utiliza as localizações e as previsões de Breezy Weather. Deve permitir a partilha de dados entre a aplicação e Grace Launcher.</string>
+    <string name="weather_settings_about">A meteorologia nativa utiliza as localizações e as previsões de Breezy Weather. Deve permitir a partilha de dados entre a aplicação e Aurora V.</string>
     <string name="weather_settings_disabled">Ative para estabelecer ligação a Breezy Weather.</string>
-    <string name="weather_gadgetbridge_setup">Breezy Weather: ative a partilha Gadgetbridge, selecione Grace Launcher e recarregue a meteorologia.</string>
+    <string name="weather_gadgetbridge_setup">Breezy Weather: ative a partilha Gadgetbridge, selecione Aurora V e recarregue a meteorologia.</string>
     <string name="weather_gadgetbridge_unavailable">Não foi possível ler os dados meteorológicos. Recarregue os dados na aplicação vinculada para atualizar.</string>
     <string name="weather_gadgetbridge_first_location">Primeira localização recebida</string>
     <string name="weather_app">Aplicação a abrir</string>
@@ -1093,7 +1092,7 @@
     <string name="agenda_choose_create_action">Escolha o que adicionar</string>
     <string name="agenda_new_task">Nova tarefa</string>
     <string name="agenda_unsaved_message">As alterações à agenda não foram guardadas.</string>
-    <string name="weather_settings_update_notifier">Para atualização automática: Breezy Weather -&gt; Definições -&gt; Módulos externos -&gt; Notificador de atualização de localização -&gt; Grace Launcher.</string>
+    <string name="weather_settings_update_notifier">Para atualização automática: Breezy Weather -&gt; Definições -&gt; Módulos externos -&gt; Notificador de atualização de localização -&gt; Aurora V.</string>
     <string name="weather_gadgetbridge_weathermaster_setup">WeatherMaster: ative a partilha Gadgetbridge, as atualizações em segundo plano sharing e defina a localização padrão.</string>
     <string name="clock_font_import_error">Não foi possível importar o tipo de letra. Escolha um ficheiro TTF, OTF ou TTC com dígitos para relógio com, no máximo, 20 MB.</string>
     <string name="search_contacts_permission">Permita o acesso nas definições Android para poder pesquisar contactos.</string>
@@ -1242,8 +1241,8 @@
     <string name="popup_action_dismiss_notification">Dispensar esta notificação</string>
     <string name="restart_launcher">Reiniciar aplicação</string>
     <string name="remove_shortcut">Remover atalho</string>
-    <string name="remove_shortcut_confirmation">Remover \"%1$s\" de todos os locais Grace Launcher?</string>
-    <string name="remove_shortcut_failed">Não foi possível remover o atalho. Certifique-se de que Grace Launcher é a aplicação padrão, que o seu perfil está desbloqueado e tente novamente.</string>
+    <string name="remove_shortcut_confirmation">Remover \"%1$s\" de todos os locais Aurora V?</string>
+    <string name="remove_shortcut_failed">Não foi possível remover o atalho. Certifique-se de que Aurora V é a aplicação padrão, que o seu perfil está desbloqueado e tente novamente.</string>
     <string name="popup_hide_during_dnd">Ocultar durante \"Não incomodar\"</string>
     <string name="popup_hide_during_dnd_summary">As aplicações com permissão para interromper \"Não incomodar\" serão mostradas</string>
     <string name="notification_popups_heading">Pop-ups</string>

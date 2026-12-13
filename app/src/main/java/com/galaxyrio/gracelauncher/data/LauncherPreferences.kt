@@ -20,6 +20,10 @@ class LauncherPreferences(context: Context) {
     val themedIcons: Boolean get() = preferences.getBoolean("themed_icons", false)
 
     fun textMode(mode: WallpaperTextMode) = preferences.edit { putString("text_mode", mode.name) }
+
+    /** Aurora V: abertura animada + configuração inicial já concluídas. */
+    val auroraOnboardingDone: Boolean get() = preferences.getBoolean("aurora_onboarding_done", false)
+    fun auroraOnboardingDone(done: Boolean) = preferences.edit { putBoolean("aurora_onboarding_done", done) }
     fun themedIcons(enabled: Boolean) = preferences.edit { putBoolean("themed_icons", enabled) }
 
     fun renames(): Map<String, String> = values("label:")

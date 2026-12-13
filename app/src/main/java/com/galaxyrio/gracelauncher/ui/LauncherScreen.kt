@@ -86,6 +86,7 @@ import androidx.core.content.ContextCompat
 import com.galaxyrio.gracelauncher.R
 import com.galaxyrio.gracelauncher.platform.openCalendarEvent
 import com.galaxyrio.gracelauncher.platform.openDefaultCalendar
+import com.galaxyrio.gracelauncher.data.LauncherPreferences
 import com.galaxyrio.gracelauncher.data.DateAction
 import com.galaxyrio.gracelauncher.data.tasks.TasksRepository
 import com.galaxyrio.gracelauncher.data.tasks.TaskCompletionResult
@@ -621,6 +622,10 @@ fun LauncherRoute(
         launchShortcutAt = { shortcut, bounds -> launchShortcut(shortcut, bounds) },
         launchShortcut = { launchShortcut(it, null) },
     )
+    // Aurora V first run gate: opening animation + clean setup, shown once.
+    var auroraOnboardingDone by remember(context) {
+        mutableStateOf(LauncherPreferences(context).auroraOnboardingDone)
+    }
     if (settingsOnly) {
         // Do not register a root back callback here: Android owns the predictive
         // cross-task/back-to-home animation of this regular settings Activity.
@@ -643,6 +648,14 @@ fun LauncherRoute(
         )
         CompositionLocalProvider(LocalSettingsSystemBarBackground provides { settingsBarBackground = it }) {
             LauncherSettingsScreen(uiState, actions, onCloseSettings, handleRootBack = false)
+        }
+    } else if (!auroraOnboardingDone && uiState.isLoadingSettings) {
+        // Hold the dawn background while settings load, avoiding a home flash.
+        Box(Modifier.fillMaxSize().background(Color(0xFF0B1026)))
+    } else if (!uiState.isLoadingSettings && !uiState.settingsLoadFailed && !auroraOnboardingDone) {
+        AuroraOnboarding(uiState, actions) {
+            LauncherPreferences(context).auroraOnboardingDone(true)
+            auroraOnboardingDone = true
         }
     } else {
         LauncherScreen(

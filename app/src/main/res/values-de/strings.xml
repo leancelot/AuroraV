@@ -23,7 +23,6 @@
     <string name="private_space_unlock_edit">Zum Bearbeiten entsperren</string>
     <string name="private_space_lock">Privaten Bereich sperren</string>
     <!--  Core  -->
-<string name="app_name">Grace Launcher</string>
     <string name="alphabet_scroller">Alphabetisches Schnellscrollen</string>
     <string name="back_home">Zur Startseite</string>
     <string name="jump_to_letter">Apps mit %1$s</string>
@@ -128,11 +127,11 @@
     <string name="notification_unavailable">Diese Benachrichtigung ist nicht mehr verfügbar</string>
     <string name="notification_allow">App-Benachrichtigungen anzeigen</string>
     <!--  Media  -->
-<string name="media_service_name">Grace Launcher: Benachrichtigungen und Medien</string>
+<string name="media_service_name">Aurora V: Benachrichtigungen und Medien</string>
     <string name="media_player_summary">Wiedergabe auf dem Startbildschirm anzeigen</string>
     <string name="media_allow_controls">Benachrichtigungen und Medien zulassen</string>
     <string name="media_access_required">Benachrichtigungszugriff erforderlich</string>
-    <string name="media_access_explanation">Aktiviere auf dem nächsten Bildschirm den Benachrichtigungszugriff für Grace Launcher. Grace verwendet ihn, um Vorschauen von App-Benachrichtigungen und Nachrichten anzuzeigen sowie Benachrichtigungen zu öffnen oder zu schließen, wenn du es auswählst, und Mediensitzungen zu steuern. Benachrichtigungstexte und Symbole werden nur im Arbeitsspeicher gehalten, niemals gespeichert oder hochgeladen. Du kannst den Zugriff jederzeit in den Systemeinstellungen widerrufen.</string>
+    <string name="media_access_explanation">Aktiviere auf dem nächsten Bildschirm den Benachrichtigungszugriff für Aurora V. Grace verwendet ihn, um Vorschauen von App-Benachrichtigungen und Nachrichten anzuzeigen sowie Benachrichtigungen zu öffnen oder zu schließen, wenn du es auswählst, und Mediensitzungen zu steuern. Benachrichtigungstexte und Symbole werden nur im Arbeitsspeicher gehalten, niemals gespeichert oder hochgeladen. Du kannst den Zugriff jederzeit in den Systemeinstellungen widerrufen.</string>
     <string name="media_open_settings">Einstellungen öffnen</string>
     <string name="media_play">Wiedergabe</string>
     <string name="media_pause">Pause</string>
@@ -151,7 +150,7 @@
     <string name="settings_advanced">Erweitert</string>
     <string name="settings_advanced_summary">Weitere Optionen für deinen Launcher</string>
     <string name="settings_about">Über</string>
-    <string name="settings_about_summary">Grace Launcher, Updates und Lizenzen</string>
+    <string name="settings_about_summary">Aurora V, Updates und Lizenzen</string>
     <string name="settings_instant_access">Schnellzugriff</string>
     <string name="settings_calendar_agenda">Kalenderagenda</string>
     <string name="settings_calendar_agenda_summary">Nächsten Termin auf dem Startbildschirm anzeigen</string>
@@ -306,18 +305,18 @@
     <string name="weather_settings_disabled_summary">Optional · Breezy Weather erforderlich</string>
     <string name="weather_settings_enable">Wetter anzeigen</string>
     <string name="weather_settings_enable_summary">Wetter neben dem Datum und in deiner Agenda anzeigen.</string>
-    <string name="weather_settings_about">Die integrierte Wetterfunktion verwendet die in Breezy Weather gespeicherten Orte und Vorhersagen. Erlaube den Zugriff, um diese Daten mit Grace Launcher zu teilen.</string>
+    <string name="weather_settings_about">Die integrierte Wetterfunktion verwendet die in Breezy Weather gespeicherten Orte und Vorhersagen. Erlaube den Zugriff, um diese Daten mit Aurora V zu teilen.</string>
     <string name="weather_settings_connection">Breezy Weather</string>
     <string name="weather_settings_disabled">Aktiviere das Wetter, um Breezy Weather zu verbinden.</string>
     <string name="weather_settings_loading">Breezy Weather wird überprüft…</string>
     <string name="weather_settings_not_installed">Installiere Breezy Weather, um die integrierte Wetterfunktion zu nutzen. Ohne die App ist diese Funktion nicht verfügbar.</string>
-    <string name="weather_settings_permission">Grace Launcher erlauben, die von Breezy Weather freigegebenen Wetterdaten zu lesen.</string>
+    <string name="weather_settings_permission">Aurora V erlauben, die von Breezy Weather freigegebenen Wetterdaten zu lesen.</string>
     <string name="weather_settings_no_locations">Füge in Breezy Weather einen Ort hinzu und kehre dann hierher zurück.</string>
     <string name="weather_settings_no_data">Öffne Breezy Weather und aktualisiere die Vorhersage für diesen Ort. Kehre anschließend hierher zurück.</string>
-    <string name="weather_settings_incompatible">Suche nach Updates für Grace Launcher und Breezy Weather, um kompatible Versionen der Wetterfreigabe zu verwenden.</string>
+    <string name="weather_settings_incompatible">Suche nach Updates für Aurora V und Breezy Weather, um kompatible Versionen der Wetterfreigabe zu verwenden.</string>
     <string name="weather_settings_unavailable">Breezy Weather konnte seine Daten nicht teilen. Öffne die App, um die Vorhersage zu überprüfen, und versuche es dann erneut.</string>
     <string name="weather_settings_ready">Mit Breezy Weather verbunden.</string>
-    <string name="weather_settings_update_notifier">Aktiviere für automatische Updates: Breezy Weather → Einstellungen → Externe Module → Standort-Update-Benachrichtigung → Grace Launcher.</string>
+    <string name="weather_settings_update_notifier">Aktiviere für automatische Updates: Breezy Weather → Einstellungen → Externe Module → Standort-Update-Benachrichtigung → Aurora V.</string>
     <string name="weather_settings_install">Breezy Weather installieren</string>
     <string name="weather_settings_allow">Wetterzugriff erlauben</string>
     <string name="weather_settings_open">Breezy Weather öffnen</string>
@@ -472,7 +471,7 @@
     <string name="grace_action_unavailable">Diese Aktion ist auf diesem Gerät nicht verfügbar.</string>
     <string name="grace_accessibility_title">System-Aktionen erlauben</string>
     <string name="grace_accessibility_description">Verwenden Sie die Grace-Schaltfläche oder Startbildschirm.Gesten, um den Bildschirm zu sperren oder um Benachrichtigungen oder das Kontrollzentrum zu öffnen. Kein Bildschirminhalt wird gelesen oder gespeichert.</string>
-    <string name="grace_accessibility_explanation">Diese Aktionen greifen auf Androids Bedienungshilfen zurück, nicht root. In den Systemeinstellungen können Sie Grace Launcher unter installierte Apps oder heruntergeladene Dienste aktivieren. Grace führt nur die Aktion aus, die Sie auslösen. E werden keine Bildschirminhalte ausgelesen oder Ihre Aktivität überwacht. Sie können jederzeit den Zugriff widerrufen.</string>
+    <string name="grace_accessibility_explanation">Diese Aktionen greifen auf Androids Bedienungshilfen zurück, nicht root. In den Systemeinstellungen können Sie Aurora V unter installierte Apps oder heruntergeladene Dienste aktivieren. Grace führt nur die Aktion aus, die Sie auslösen. E werden keine Bildschirminhalte ausgelesen oder Ihre Aktivität überwacht. Sie können jederzeit den Zugriff widerrufen.</string>
     <string name="grace_accessibility_required">Erfordert Zugriff auf Bedienungshilfen für System-Aktionen.</string>
     <string name="settings_gestures">Geste</string>
     <string name="home_gestures_enable">Gesten aktivieren</string>
@@ -736,7 +735,7 @@
     <string name="usage_enable">Aktiviere Digitales Wohlbefinden</string>
     <string name="usage_access">Nutzungszugriff</string>
     <string name="usage_access_required">Erlaube Nutzungszugriff, um die Bildschirmzeit zu zeigen und Apps zu sortieren.</string>
-    <string name="usage_access_explanation">Erlaube Grace Launcher die Berechtigungen in den Systemeinstellungen. Nutzungsinformationen bleiben auf diesem Gerät und werden nur für die angezeigt Bildschirmzeit und Appsortierung genutzt.</string>
+    <string name="usage_access_explanation">Erlaube Aurora V die Berechtigungen in den Systemeinstellungen. Nutzungsinformationen bleiben auf diesem Gerät und werden nur für die angezeigt Bildschirmzeit und Appsortierung genutzt.</string>
     <string name="usage_show_favorites">Zeige die Appnutzung in den Favoriten</string>
     <string name="usage_sort">Sortiere nach Appnutzung</string>
     <string name="usage_day">Heute</string>

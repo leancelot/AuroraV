@@ -12,11 +12,11 @@ enum class AppFont(val id: String?) {
 
 data class LauncherSettings(
     val clockEnabled: Boolean = true,
-    val calendarAgenda: Boolean = true,
+    val calendarAgenda: Boolean = false, // Aurora V: home limpa por padrão; agenda é opt-in
     val calendarAboveClock: Boolean = false,
     val showBatteryPercentage: Boolean = true,
     val allowHapticFeedback: Boolean = true,
-    val allowScreenRotation: Boolean = true,
+    val allowScreenRotation: Boolean = false, // Aurora V: retrato fixo evita relayout/rotação custosa
     val rememberScreenPosition: Boolean = false,
     val useDynamicColors: Boolean = true,
     val themeColor: Int = 0xFF6750A4.toInt(),
@@ -27,7 +27,7 @@ data class LauncherSettings(
     val iconPackPackage: String? = null,
     val iconPackPackages: List<String> = emptyList(),
     val iconDesign: ItemIcon? = null,
-    val mediaPlayer: Boolean = true,
+    val mediaPlayer: Boolean = false, // Aurora V: player é opt-in (sessões de mídia custam quadros)
     val mediaAlwaysVisible: Boolean = false,
     val mediaKeepWhilePlaying: Boolean = true,
     val dismissResistance: Int = 75,
@@ -49,8 +49,8 @@ data class LauncherSettings(
     val hideFavoriteNames: Boolean = false,
     val dimWallpaper: Boolean = false,
     val wallpaperDimAmount: Int = 20,
-    val blurWallpaper: Boolean = true,
-    val wallpaperBlurRadius: Int = 16,
+    val blurWallpaper: Boolean = false, // Aurora V: blur de janela animado é o efeito mais caro; opt-in
+    val wallpaperBlurRadius: Int = 12, // Aurora V: raio menor quando o usuário ligar o blur
     /** Legacy selection, used only when migrating to the ordered font library. */
     val appFontId: String? = null,
     val fontLibrary: FontLibrary = FontLibrary(),

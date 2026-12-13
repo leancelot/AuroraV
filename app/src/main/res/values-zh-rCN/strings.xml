@@ -202,7 +202,7 @@
     <string name="grace_action_unavailable">此操作在当前设备上不可用。</string>
     <string name="grace_accessibility_title">允许执行系统操作</string>
     <string name="grace_accessibility_description">通过 Grace 按钮或主页手势锁屏或打开通知栏、控制中心，不读取或存储屏幕内容。</string>
-    <string name="grace_accessibility_explanation">这些操作需要 Android 无障碍权限，不需要 root。请在系统设置的已安装应用或已下载服务中启用 Grace Launcher。Grace 只执行您主动触发的操作，不读取屏幕内容，也不监控您的活动。您可随时撤销权限。</string>
+    <string name="grace_accessibility_explanation">这些操作需要 Android 无障碍权限，不需要 root。请在系统设置的已安装应用或已下载服务中启用 Aurora V。Grace 只执行您主动触发的操作，不读取屏幕内容，也不监控您的活动。您可随时撤销权限。</string>
     <string name="grace_accessibility_required">执行系统操作需要无障碍权限。</string>
     <string name="shortcuts_title">快捷方式</string>
     <string name="shortcuts_search">搜索快捷方式</string>
@@ -253,7 +253,6 @@
     <string name="private_space_unlock_edit">验证身份后编辑</string>
     <string name="private_space_lock">锁定私密空间</string>
     <!-- 核心 -->
-    <string name="app_name">Grace 启动器</string>
     <string name="alphabet_scroller">字母快速索引</string>
     <string name="back_home">返回主屏幕</string>
     <string name="jump_to_letter">%1$s 开头的应用</string>
@@ -292,7 +291,7 @@
     <string name="add_to_category">添加到分类</string>
     <string name="uninstall">卸载</string>
     <string name="remove_shortcut">移除快捷方式</string>
-    <string name="remove_shortcut_confirmation">从 Grace 启动器的所有位置移除“%1$s”？</string>
+    <string name="remove_shortcut_confirmation">从 Aurora V的所有位置移除“%1$s”？</string>
     <string name="remove_shortcut_failed">无法移除快捷方式。请确认 Grace 是默认启动器，且对应的用户资料已解锁，然后重试。</string>
     <string name="advanced">高级</string>
     <string name="rename_app">重命名应用</string>
@@ -436,11 +435,11 @@
     <string name="notification_unavailable">这条通知已不可用</string>
     <string name="notification_allow">显示应用通知</string>
     <!-- 媒体 -->
-    <string name="media_service_name">Grace Launcher 通知与媒体</string>
+    <string name="media_service_name">Aurora V 通知与媒体</string>
     <string name="media_player_summary">在主屏幕显示播放控件</string>
     <string name="media_allow_controls">允许通知与媒体访问</string>
     <string name="media_access_required">需要开启通知使用权</string>
-    <string name="media_access_explanation">请在下一页为 Grace Launcher 开启通知使用权。Grace 会读取应用通知的摘要和正文，在你操作时打开或清除对应通知，并通过媒体会话控制音乐。通知文字和图标仅保留在内存中，不保存到本地，也不上传。你可以随时在系统设置中撤销授权。</string>
+    <string name="media_access_explanation">请在下一页为 Aurora V 开启通知使用权。Grace 会读取应用通知的摘要和正文，在你操作时打开或清除对应通知，并通过媒体会话控制音乐。通知文字和图标仅保留在内存中，不保存到本地，也不上传。你可以随时在系统设置中撤销授权。</string>
     <string name="media_open_settings">打开设置</string>
     <string name="media_play">播放</string>
     <string name="media_pause">暂停</string>
@@ -457,7 +456,7 @@
     <string name="usage_enable">启用数字健康</string>
     <string name="usage_access">使用情况访问权限</string>
     <string name="usage_access_required">授权后可显示使用时长并按使用情况排序</string>
-    <string name="usage_access_explanation">请在系统使用情况访问设置中允许 Grace Launcher。统计仅保存在本机，用于显示使用时长和应用排序。</string>
+    <string name="usage_access_explanation">请在系统使用情况访问设置中允许 Aurora V。统计仅保存在本机，用于显示使用时长和应用排序。</string>
     <string name="usage_show_favorites">收藏页显示应用使用时间</string>
     <string name="usage_sort">按使用情况排序</string>
     <string name="usage_day">今日</string>
@@ -503,7 +502,7 @@
     <string name="lab_percentage">%1$d%%</string>
     <string name="settings_advanced_summary">更多启动器选项</string>
     <string name="settings_about">关于</string>
-    <string name="settings_about_summary">Grace Launcher、更新与许可证</string>
+    <string name="settings_about_summary">Aurora V、更新与许可证</string>
     <string name="settings_open_home">直接进入桌面</string>
     <string name="settings_open_home_summary">直接进入桌面而不设置为默认启动器</string>
     <string name="settings_instant_access">即时访问</string>
@@ -711,18 +710,18 @@
     <string name="weather_settings_disabled_summary">连接天气应用</string>
     <string name="weather_settings_enable">显示天气</string>
     <string name="weather_settings_enable_summary">在日期旁及日程页面显示天气。</string>
-    <string name="weather_settings_about">内置天气使用 Breezy Weather 中保存的地点和预报。请授权向 Grace Launcher 共享这些数据。</string>
+    <string name="weather_settings_about">内置天气使用 Breezy Weather 中保存的地点和预报。请授权向 Aurora V 共享这些数据。</string>
     <string name="weather_settings_connection">Breezy Weather</string>
     <string name="weather_settings_disabled">开启天气以连接 Breezy Weather。</string>
     <string name="weather_settings_loading">正在检查 Breezy Weather…</string>
     <string name="weather_settings_not_installed">请安装 Breezy Weather 以使用内置天气。未安装时，此功能不可用。</string>
-    <string name="weather_settings_permission">请允许 Grace Launcher 读取 Breezy Weather 共享的天气。</string>
+    <string name="weather_settings_permission">请允许 Aurora V 读取 Breezy Weather 共享的天气。</string>
     <string name="weather_settings_no_locations">请在 Breezy Weather 中添加地点，然后返回此处。</string>
     <string name="weather_settings_no_data">请打开 Breezy Weather 刷新该地点的预报，然后返回此处。</string>
-    <string name="weather_settings_incompatible">请检查 Grace Launcher 和 Breezy Weather 的更新，以使用兼容的天气共享版本。</string>
+    <string name="weather_settings_incompatible">请检查 Aurora V 和 Breezy Weather 的更新，以使用兼容的天气共享版本。</string>
     <string name="weather_settings_unavailable">无法读取 Breezy Weather 的数据。请打开该应用检查预报，然后重试。</string>
     <string name="weather_settings_ready">已连接 Breezy Weather。</string>
-    <string name="weather_settings_update_notifier">自动更新：Breezy Weather → 设置 → 外部模块 → 位置更新通知器 → 启用 Grace Launcher。</string>
+    <string name="weather_settings_update_notifier">自动更新：Breezy Weather → 设置 → 外部模块 → 位置更新通知器 → 启用 Aurora V。</string>
     <string name="weather_settings_install">安装 Breezy Weather</string>
     <string name="weather_settings_allow">允许读取天气</string>
     <string name="weather_settings_open">打开 Breezy Weather</string>
@@ -734,7 +733,7 @@
     <string name="weather_settings_forecast_days">预报天数</string>
     <string name="weather_mode_location_update_notifier">Location Update Notifier</string>
     <string name="weather_mode_gadgetbridge">Gadgetbridge</string>
-    <string name="weather_gadgetbridge_setup">Breezy Weather：开启 Gadgetbridge 共享，选择 Grace Launcher，然后刷新天气。</string>
+    <string name="weather_gadgetbridge_setup">Breezy Weather：开启 Gadgetbridge 共享，选择 Aurora V，然后刷新天气。</string>
     <string name="weather_gadgetbridge_weathermaster_setup">WeatherMaster：开启 Gadgetbridge 共享和后台更新，设置默认地点。</string>
     <string name="weather_gadgetbridge_waiting">正在等待天气数据。</string>
     <string name="weather_gadgetbridge_loading">正在读取已保存的天气…</string>
@@ -1152,7 +1151,7 @@
     <string name="app_list_edit">编辑应用列表</string>
     <string name="app_list_align_with_home">与主页对齐</string>
     <string name="app_list_grace_settings">Grace 设置</string>
-    <string name="app_list_add_grace">Grace 启动器</string>
+    <string name="app_list_add_grace">Aurora V</string>
     <string name="alphabet_show_in">显示在</string>
     <string name="list_hide_symbol">隐藏符号</string>
     <string name="list_symbol_horizontal_offset">符号水平偏移</string>

@@ -11,7 +11,7 @@ fun widgetScreenOwner(label: String) = LauncherApp(
 )
 
 data class WidgetScreenSettings(
-    val enabled: Boolean = true,
+    val enabled: Boolean = false, // Aurora V: página de widgets é opt-in (pré-compõe uma tela inteira)
     val swipeToOpen: Boolean = true,
     val columns: Int = 4,
     val editingLocked: Boolean = false,
@@ -22,7 +22,7 @@ data class WidgetScreenSettings(
     companion object {
         fun decode(json: String?): WidgetScreenSettings = runCatching {
             val data = JSONObject(json ?: "{}")
-            WidgetScreenSettings(data.optBoolean("enabled", true), data.optBoolean("swipeToOpen", true),
+            WidgetScreenSettings(data.optBoolean("enabled", false), data.optBoolean("swipeToOpen", true),
                 data.optInt("columns", 4).coerceIn(2, 8), data.optBoolean("editingLocked", false))
         }.getOrDefault(WidgetScreenSettings())
     }

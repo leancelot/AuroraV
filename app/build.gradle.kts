@@ -15,17 +15,37 @@ android {
         applicationId = "app.aurorav.launcher"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0-aurora"
+        versionCode = 2
+        versionName = "0.2.0-aurora"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Aurora V fixed signing: when the CI provides a keystore through the
+    // environment, every build carries the same signature and installs over
+    // the previous one, preserving favorites and settings. Without the
+    // variables (local builds, forks) the default debug signing is used.
+    val auroraKeystorePath = System.getenv("AURORA_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    signingConfigs {
+        if (auroraKeystorePath != null) {
+            create("aurora") {
+                storeFile = file(auroraKeystorePath)
+                storePassword = System.getenv("AURORA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("AURORA_KEY_ALIAS") ?: "aurora"
+                keyPassword = System.getenv("AURORA_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (auroraKeystorePath != null) signingConfig = signingConfigs.getByName("aurora")
+        }
         release {
             optimization {
                 enable = true
             }
+            if (auroraKeystorePath != null) signingConfig = signingConfigs.getByName("aurora")
         }
     }
     compileOptions {

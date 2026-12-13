@@ -173,7 +173,7 @@
     <string name="grace_action_unavailable">この端末ではこの操作を利用できません。</string>
     <string name="grace_accessibility_title">システム操作を許可</string>
     <string name="grace_accessibility_description">Grace ボタンやホーム画面のジェスチャーで画面をロックしたり、通知やクイック設定を開いたりできます。画面の内容は読み取りも保存もしません。</string>
-    <string name="grace_accessibility_explanation">これらの操作には Android のユーザー補助の権限が必要です。root 権限は不要です。システム設定の「インストール済みのアプリ」または「ダウンロードしたサービス」で Grace Launcher を有効にしてください。Grace は指定された操作だけを実行し、画面の内容を読み取ったり、操作を監視したりすることはありません。アクセスはいつでも取り消せます。</string>
+    <string name="grace_accessibility_explanation">これらの操作には Android のユーザー補助の権限が必要です。root 権限は不要です。システム設定の「インストール済みのアプリ」または「ダウンロードしたサービス」で Aurora V を有効にしてください。Grace は指定された操作だけを実行し、画面の内容を読み取ったり、操作を監視したりすることはありません。アクセスはいつでも取り消せます。</string>
     <string name="grace_accessibility_required">システム操作にはユーザー補助の権限が必要です。</string>
     <string name="shortcuts_title">ショートカット</string>
     <string name="shortcuts_search">ショートカットを検索</string>
@@ -224,7 +224,6 @@
     <string name="private_space_unlock_edit">ロックを解除して編集</string>
     <string name="private_space_lock">プライベート スペースをロック</string>
     <!-- Core -->
-    <string name="app_name">Grace Launcher</string>
     <string name="alphabet_scroller">アルファベットでクイックスクロール</string>
     <string name="back_home">ホームに戻る</string>
     <string name="jump_to_letter">%1$s で始まるアプリ</string>
@@ -389,11 +388,11 @@
     <string name="notification_allow">アプリの通知を表示</string>
 
     <!-- Media -->
-    <string name="media_service_name">Grace Launcher の通知とメディア</string>
+    <string name="media_service_name">Aurora V の通知とメディア</string>
     <string name="media_player_summary">ホーム画面に再生情報を表示します</string>
     <string name="media_allow_controls">通知とメディアへのアクセスを許可</string>
     <string name="media_access_required">通知へのアクセス権限が必要です</string>
-    <string name="media_access_explanation">次の画面で、Grace Launcher に通知へのアクセスを許可してください。Grace はこの権限を使ってアプリの通知やメッセージのプレビューを表示し、指定された通知を開いたり消去したり、メディアの再生を操作したりします。通知の本文とアイコンはメモリ内にのみ保持し、保存やアップロードは行いません。システム設定からいつでもアクセスを取り消せます。</string>
+    <string name="media_access_explanation">次の画面で、Aurora V に通知へのアクセスを許可してください。Grace はこの権限を使ってアプリの通知やメッセージのプレビューを表示し、指定された通知を開いたり消去したり、メディアの再生を操作したりします。通知の本文とアイコンはメモリ内にのみ保持し、保存やアップロードは行いません。システム設定からいつでもアクセスを取り消せます。</string>
     <string name="media_open_settings">設定を開く</string>
     <string name="media_play">再生</string>
     <string name="media_pause">一時停止</string>
@@ -411,7 +410,7 @@
     <string name="usage_enable">Digital Wellbeing を有効にする</string>
     <string name="usage_access">使用状況へのアクセス</string>
     <string name="usage_access_required">利用時間の表示とアプリの並べ替えに、使用状況へのアクセスを許可してください</string>
-    <string name="usage_access_explanation">システム設定の「使用状況へのアクセス」で Grace Launcher を許可してください。利用時間の集計はこの端末内に保持され、利用時間の表示とアプリの並べ替えにのみ使われます。</string>
+    <string name="usage_access_explanation">システム設定の「使用状況へのアクセス」で Aurora V を許可してください。利用時間の集計はこの端末内に保持され、利用時間の表示とアプリの並べ替えにのみ使われます。</string>
     <string name="usage_show_favorites">お気に入りにアプリの利用時間を表示</string>
     <string name="usage_sort">利用時間順に並べ替え</string>
     <string name="usage_day">今日</string>
@@ -457,7 +456,7 @@
     <string name="lab_percentage">%1$d%%</string>
     <string name="settings_advanced_summary">ランチャーの詳細オプション</string>
     <string name="settings_about">このアプリについて</string>
-    <string name="settings_about_summary">Grace Launcher、更新情報、ライセンス</string>
+    <string name="settings_about_summary">Aurora V、更新情報、ライセンス</string>
     <string name="settings_open_home">ホーム画面を直接開く</string>
     <string name="settings_open_home_summary">Grace を既定のランチャーに設定せず、ホーム画面を直接開きます</string>
     <string name="settings_instant_access">クイックアクセス</string>
@@ -667,18 +666,18 @@
     <string name="weather_settings_disabled_summary">天気アプリに接続</string>
     <string name="weather_settings_enable">天気を表示</string>
     <string name="weather_settings_enable_summary">日付の横と予定表に天気を表示します。</string>
-    <string name="weather_settings_about">天気機能は Breezy Weather に保存されている地点と予報を使います。Grace Launcher とデータを共有するには、アクセスを許可してください。</string>
+    <string name="weather_settings_about">天気機能は Breezy Weather に保存されている地点と予報を使います。Aurora V とデータを共有するには、アクセスを許可してください。</string>
     <string name="weather_settings_connection">Breezy Weather</string>
     <string name="weather_settings_disabled">天気の表示をオンにして、Breezy Weather に接続してください。</string>
     <string name="weather_settings_loading">Breezy Weather を確認中…</string>
     <string name="weather_settings_not_installed">天気機能を使うには Breezy Weather をインストールしてください。</string>
-    <string name="weather_settings_permission">Breezy Weather が共有する天気データの読み取りを Grace Launcher に許可してください。</string>
+    <string name="weather_settings_permission">Breezy Weather が共有する天気データの読み取りを Aurora V に許可してください。</string>
     <string name="weather_settings_no_locations">Breezy Weather で地点を追加してから、この画面に戻ってください。</string>
     <string name="weather_settings_no_data">Breezy Weather を開いてこの地点の予報を更新してから、この画面に戻ってください。</string>
-    <string name="weather_settings_incompatible">天気データを共有できるよう、Grace Launcher と Breezy Weather の更新を確認してください。</string>
+    <string name="weather_settings_incompatible">天気データを共有できるよう、Aurora V と Breezy Weather の更新を確認してください。</string>
     <string name="weather_settings_unavailable">Breezy Weather からデータを取得できませんでした。Breezy Weather で予報を確認してから、もう一度お試しください。</string>
     <string name="weather_settings_ready">Breezy Weather に接続しました。</string>
-    <string name="weather_settings_update_notifier">自動更新するには、Breezy Weather の「設定」→「外部モジュール」→「Location Update Notifier」→「Grace Launcher」の順に選択してください。</string>
+    <string name="weather_settings_update_notifier">自動更新するには、Breezy Weather の「設定」→「外部モジュール」→「Location Update Notifier」→「Aurora V」の順に選択してください。</string>
     <string name="weather_settings_install">Breezy Weather をインストール</string>
     <string name="weather_settings_allow">天気データへのアクセスを許可</string>
     <string name="weather_settings_open">Breezy Weather を開く</string>
@@ -690,7 +689,7 @@
     <string name="weather_settings_forecast_days">予報の日数</string>
     <string name="weather_mode_location_update_notifier">Location Update Notifier</string>
     <string name="weather_mode_gadgetbridge">Gadgetbridge</string>
-    <string name="weather_gadgetbridge_setup">Breezy Weather で Gadgetbridge への共有を有効にし、共有先に Grace Launcher を選んで天気を更新してください。</string>
+    <string name="weather_gadgetbridge_setup">Breezy Weather で Gadgetbridge への共有を有効にし、共有先に Aurora V を選んで天気を更新してください。</string>
     <string name="weather_gadgetbridge_weathermaster_setup">WeatherMaster で Gadgetbridge への共有とバックグラウンド更新を有効にし、既定の地点を設定してください。</string>
     <string name="weather_gadgetbridge_waiting">天気データを待機中です。</string>
     <string name="weather_gadgetbridge_loading">保存済みの天気を読み込み中…</string>
@@ -1078,7 +1077,7 @@
     <string name="app_list_edit">アプリ一覧を編集</string>
     <string name="app_list_align_with_home">ホーム画面と揃える</string>
     <string name="app_list_grace_settings">Grace の設定</string>
-    <string name="app_list_add_grace">Grace Launcher</string>
+    <string name="app_list_add_grace">Aurora V</string>
     <string name="alphabet_show_in">表示先</string>
     <string name="list_hide_symbol">シンボルを非表示</string>
     <string name="list_symbol_horizontal_offset">シンボルの横位置</string>

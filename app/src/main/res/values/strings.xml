@@ -176,7 +176,7 @@
     <string name="grace_action_unavailable">This action is unavailable on this device.</string>
     <string name="grace_accessibility_title">Allow system actions</string>
     <string name="grace_accessibility_description">Use Grace button or home screen gestures to lock the screen or open notifications and control center. No screen content is read or stored.</string>
-    <string name="grace_accessibility_explanation">These actions need Android accessibility access, not root. In system settings, enable Grace Launcher under installed apps or downloaded services. Grace only performs the action you trigger; it does not read screen content or monitor your activity. You can revoke access at any time.</string>
+    <string name="grace_accessibility_explanation">These actions need Android accessibility access, not root. In system settings, enable Aurora V under installed apps or downloaded services. Grace only performs the action you trigger; it does not read screen content or monitor your activity. You can revoke access at any time.</string>
     <string name="grace_accessibility_required">Requires accessibility access for system actions.</string>
     <string name="shortcuts_title">Shortcuts</string>
     <string name="shortcuts_search">Search shortcuts</string>
@@ -267,7 +267,7 @@
     <string name="add_to_category">Add to category</string>
     <string name="uninstall">Uninstall</string>
     <string name="remove_shortcut">Remove shortcut</string>
-    <string name="remove_shortcut_confirmation">Remove “%1$s” from everywhere in Grace Launcher?</string>
+    <string name="remove_shortcut_confirmation">Remove “%1$s” from everywhere in Aurora V?</string>
     <string name="remove_shortcut_failed">Couldn’t remove the shortcut. Make sure Grace is your default launcher and the profile is unlocked, then try again.</string>
     <string name="advanced">Advanced</string>
     <string name="rename_app">Rename app</string>
@@ -423,11 +423,11 @@
     <string name="notification_allow">Show app notifications</string>
 
     <!-- Media -->
-    <string name="media_service_name">Grace Launcher notifications and media</string>
+    <string name="media_service_name">Aurora V notifications and media</string>
     <string name="media_player_summary">Show playback on your home screen</string>
     <string name="media_allow_controls">Allow notifications and media</string>
     <string name="media_access_required">Notification access is required</string>
-    <string name="media_access_explanation">Enable notification access for Grace Launcher on the next screen. Grace uses it to show app notification previews and messages, open or dismiss notifications when you choose, and control media sessions. Notification text and icons are kept only in memory, never saved or uploaded. You can revoke access at any time in system settings.</string>
+    <string name="media_access_explanation">Enable notification access for Aurora V on the next screen. Grace uses it to show app notification previews and messages, open or dismiss notifications when you choose, and control media sessions. Notification text and icons are kept only in memory, never saved or uploaded. You can revoke access at any time in system settings.</string>
     <string name="media_open_settings">Open settings</string>
     <string name="media_play">Play</string>
     <string name="media_pause">Pause</string>
@@ -445,7 +445,7 @@
     <string name="usage_enable">Enable digital wellbeing</string>
     <string name="usage_access">Usage access</string>
     <string name="usage_access_required">Allow usage access to show screen time and sort apps</string>
-    <string name="usage_access_explanation">Allow Grace Launcher in the system usage access settings. Usage totals stay on this device and are used only for screen time and app ordering.</string>
+    <string name="usage_access_explanation">Allow Aurora V in the system usage access settings. Usage totals stay on this device and are used only for screen time and app ordering.</string>
     <string name="usage_show_favorites">Show app usage in favorites</string>
     <string name="usage_sort">Sort by app usage</string>
     <string name="usage_day">Today</string>
@@ -493,7 +493,7 @@
     <string name="lab_percentage">%1$d%%</string>
     <string name="settings_advanced_summary">More options for your launcher</string>
     <string name="settings_about">About</string>
-    <string name="settings_about_summary">Grace Launcher, updates, and licenses</string>
+    <string name="settings_about_summary">Aurora V, updates, and licenses</string>
     <string name="settings_open_home">Go directly to home</string>
     <string name="settings_open_home_summary">Go directly to home without setting Grace as the default launcher</string>
     <string name="settings_instant_access">Instant access</string>
@@ -711,18 +711,18 @@
     <string name="weather_settings_disabled_summary">Connect a weather app</string>
     <string name="weather_settings_enable">Show weather</string>
     <string name="weather_settings_enable_summary">Show weather beside the date and in your agenda.</string>
-    <string name="weather_settings_about">Built-in weather uses the locations and forecasts saved in Breezy Weather. Allow access to share that data with Grace Launcher.</string>
+    <string name="weather_settings_about">Built-in weather uses the locations and forecasts saved in Breezy Weather. Allow access to share that data with Aurora V.</string>
     <string name="weather_settings_connection">Breezy Weather</string>
     <string name="weather_settings_disabled">Turn on weather to connect to Breezy Weather.</string>
     <string name="weather_settings_loading">Checking Breezy Weather…</string>
     <string name="weather_settings_not_installed">Install Breezy Weather to use built-in weather. Without it, this feature stays unavailable.</string>
-    <string name="weather_settings_permission">Allow Grace Launcher to read weather shared by Breezy Weather.</string>
+    <string name="weather_settings_permission">Allow Aurora V to read weather shared by Breezy Weather.</string>
     <string name="weather_settings_no_locations">Add a location in Breezy Weather, then return here.</string>
     <string name="weather_settings_no_data">Open Breezy Weather and refresh the forecast for this location, then return here.</string>
-    <string name="weather_settings_incompatible">Check for updates to Grace Launcher and Breezy Weather to use compatible versions of weather sharing.</string>
+    <string name="weather_settings_incompatible">Check for updates to Aurora V and Breezy Weather to use compatible versions of weather sharing.</string>
     <string name="weather_settings_unavailable">Breezy Weather could not share its data. Open it to check the forecast, then try again.</string>
     <string name="weather_settings_ready">Connected to Breezy Weather.</string>
-    <string name="weather_settings_update_notifier">For automatic updates: Breezy Weather → Settings → External modules → Location Update Notifier → Grace Launcher.</string>
+    <string name="weather_settings_update_notifier">For automatic updates: Breezy Weather → Settings → External modules → Location Update Notifier → Aurora V.</string>
     <string name="weather_settings_install">Install Breezy Weather</string>
     <string name="weather_settings_allow">Allow weather access</string>
     <string name="weather_settings_open">Open Breezy Weather</string>
@@ -734,7 +734,7 @@
     <string name="weather_settings_forecast_days">Forecast days</string>
     <string name="weather_mode_location_update_notifier">Location Update Notifier</string>
     <string name="weather_mode_gadgetbridge">Gadgetbridge</string>
-    <string name="weather_gadgetbridge_setup">Breezy Weather: Enable Gadgetbridge sharing, select Grace Launcher, and refresh the weather.</string>
+    <string name="weather_gadgetbridge_setup">Breezy Weather: Enable Gadgetbridge sharing, select Aurora V, and refresh the weather.</string>
     <string name="weather_gadgetbridge_weathermaster_setup">WeatherMaster: Enable Gadgetbridge sharing and background updates, then set a default location.</string>
     <string name="weather_gadgetbridge_waiting">Waiting for weather data.</string>
     <string name="weather_gadgetbridge_loading">Loading saved weather…</string>
@@ -1178,7 +1178,7 @@
     <string name="app_list_edit">Edit app list</string>
     <string name="app_list_align_with_home">Align with home</string>
     <string name="app_list_grace_settings">Grace settings</string>
-    <string name="app_list_add_grace">Grace launcher</string>
+    <string name="app_list_add_grace">Aurora V</string>
     <string name="alphabet_show_in">Show in</string>
     <string name="list_hide_symbol">Hide symbol</string>
     <string name="list_symbol_horizontal_offset">Symbol horizontal offset</string>
