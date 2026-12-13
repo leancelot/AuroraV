@@ -10,7 +10,7 @@ class HomeContentTest {
     private val baseline = GraceWidget.Baseline.key
 
     @Test fun legacyLayoutKeepsItsWidgetAndFavoriteOrder() {
-        val settings = LauncherSettings(homeLayout = HomeLayout(widgetId = 41, widgetHeightDp = 240))
+        val settings = LauncherSettings(mediaPlayer = true, calendarAgenda = true, homeLayout = HomeLayout(widgetId = 41, widgetHeightDp = 240))
         val items = orderedHomeItems(settings, listOf("app:a", "folder:b"), emptyList())
         assertEquals(listOf(clockCalendar, baseline, "widget:41", media, "app:a", "folder:b"), items.map { it.key })
         assertEquals(240, items.first { it.key == "widget:41" }.widget?.widgetHeightDp)
@@ -19,13 +19,13 @@ class HomeContentTest {
 
     @Test fun mixedOrderCanInterleaveAllKindsAndMultipleWidgets() {
         val keys = listOf("widget:2", "app:a", clockCalendar, "folder:b", baseline, "widget:1", media)
-        val settings = LauncherSettings(homeLayout = HomeLayout(homeOrder = keys))
+        val settings = LauncherSettings(mediaPlayer = true, calendarAgenda = true, homeLayout = HomeLayout(homeOrder = keys))
         val widgets = listOf(PopupItem("widget:1", HomeLayout(widgetId = 1)), PopupItem("widget:2", HomeLayout(widgetId = 2)))
         assertEquals(keys, orderedHomeItems(settings, listOf("app:a", "folder:b"), widgets).map { it.key })
     }
 
     @Test fun graceMembershipAndBannersUseTheSameFlagsAndReenableAtTop() {
-        var settings = LauncherSettings(homeLayout = HomeLayout(homeOrder = listOf("app:a", baseline, clockCalendar, media)))
+        var settings = LauncherSettings(mediaPlayer = true, calendarAgenda = true, homeLayout = HomeLayout(homeOrder = listOf("app:a", baseline, clockCalendar, media)))
         for (widget in GraceWidget.entries) {
             val disabled = synchronizeGraceWidgetOrder(settings, widget.setEnabled(settings, false))
             assertFalse(widget.enabled(disabled))
@@ -37,7 +37,7 @@ class HomeContentTest {
     }
 
     @Test fun oldClockAndCalendarSlotsCollapseAtTheFirstOccurrence() {
-        val settings = LauncherSettings(homeLayout = HomeLayout(homeOrder = listOf(
+        val settings = LauncherSettings(mediaPlayer = true, calendarAgenda = true, homeLayout = HomeLayout(homeOrder = listOf(
             "app:a", "grace:calendar", "widget:1", baseline, "grace:clock", "folder:b", clockCalendar, media,
         )))
         assertEquals(listOf("app:a", clockCalendar, "widget:1", baseline, "folder:b", media),
@@ -68,7 +68,7 @@ class HomeContentTest {
     }
 
     @Test fun enablingAnyPartRestoresHiddenMasterAndAddsOnlyOneCombinedSlot() {
-        val hidden = LauncherSettings(clockEnabled = false, calendarAgenda = false, weatherEnabled = false,
+        val hidden = LauncherSettings(mediaPlayer = true, clockEnabled = false, calendarAgenda = false, weatherEnabled = false,
             homeLayout = HomeLayout(clockCalendarEnabled = false,
                 homeOrder = listOf("app:a", "grace:calendar", baseline, "grace:clock", media)))
         listOf(hidden.copy(clockEnabled = true), hidden.copy(calendarAgenda = true), hidden.copy(weatherEnabled = true)).forEach { next ->
