@@ -12,11 +12,11 @@ android {
     buildToolsVersion = "36.1.0"
 
     defaultConfig {
-        applicationId = "com.galaxyrio.gracelauncher"
+        applicationId = "app.aurorav.launcher"
         minSdk = 28
         targetSdk = 37
-        versionCode = 18
-        versionName = "1.3.1"
+        versionCode = 1
+        versionName = "0.1.0-aurora"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
