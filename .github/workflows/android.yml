@@ -26,6 +26,9 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.1.0"
 
+      - name: Permissão do Gradle
+        run: chmod +x gradlew
+
       - name: Testes unitários
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
