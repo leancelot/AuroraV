@@ -12,7 +12,7 @@ enum class AppFont(val id: String?) {
 
 data class LauncherSettings(
     val clockEnabled: Boolean = true,
-    val calendarAgenda: Boolean = false, // Aurora V: home limpa por padrão; agenda é opt-in
+    val calendarAgenda: Boolean = true, // Aurora V: compromisso faz parte do card Hoje aprovado
     val calendarAboveClock: Boolean = false,
     val showBatteryPercentage: Boolean = true,
     val allowHapticFeedback: Boolean = true,
@@ -34,7 +34,7 @@ data class LauncherSettings(
     val dismissThresholdDp: Int = 72,
     val mediaAppKey: String? = null,
     val mediaStyle: MediaPlayerStyle = MediaPlayerStyle(),
-    val weatherEnabled: Boolean = false,
+    val weatherEnabled: Boolean = true, // Aurora V: clima faz parte do card Hoje aprovado
     val weatherForecastDays: Int = 7,
     val weatherLocationId: String? = null,
     val weatherConnection: WeatherConnectionPreferences = WeatherConnectionPreferences(),
