@@ -29,8 +29,11 @@ import com.galaxyrio.gracelauncher.ui.widgets.WidgetEditOutlineGap
 import com.galaxyrio.gracelauncher.ui.widgets.rememberWidgetEditorOffset
 import com.galaxyrio.gracelauncher.ui.components.statusBarContentFade
 import kotlinx.coroutines.isActive
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.indication
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -47,6 +50,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalContentColor
@@ -74,6 +78,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -128,6 +133,55 @@ import com.galaxyrio.gracelauncher.ui.widgets.HomeEditHandle
 import com.galaxyrio.gracelauncher.ui.widgets.rememberHostedWidget
 import java.time.Instant
 import kotlin.math.roundToInt
+
+/**
+ * Aurora V 0.6.0 approved home: two frosted-glass cards only — a shorter
+ * "Hoje" card (small digital clock, date, weather/agenda when already
+ * enabled) and a taller Favorites card — in a column kept away from the
+ * screen edges, with the A–Z rail outside the cards on the right.
+ */
+@Composable
+private fun Modifier.auroraCard(shape: RoundedCornerShape): Modifier {
+    // Frosted glass that always contrasts with the wallpaper text color:
+    // pale card under dark text, smoked card under light text.
+    val darkText = LocalLauncherAppearance.current.darkText
+    val surface = if (darkText) Color.White.copy(alpha = 0.88f) else Color.Black.copy(alpha = 0.32f)
+    return this
+        .background(surface, shape)
+        .border(
+            1.dp,
+            Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.08f)),
+            ),
+            shape,
+        )
+}
+
+@Composable
+private fun AuroraCardTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        modifier = modifier.testTag("aurora_card_title:$text"),
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+        color = LocalLauncherAppearance.current.text,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** The approved layout uses a small digital clock, never the giant face. */
+private fun ClockStyle.auroraCompact(): ClockStyle {
+    fun com.galaxyrio.gracelauncher.data.ClockFaceStyle.compact() =
+        copy(size = minOf(size, 42), showColon = true)
+    return copy(
+        singleLine = singleLine.compact(),
+        twoLines = twoLines.compact(),
+        presets = presets.mapValues { it.value.compact() },
+        regions = regions?.let { current ->
+            current.copy(primaryFaces = current.primaryFaces.mapValues { it.value.compact() })
+        },
+    )
+}
 
 @Composable
 fun HomeScreen(
@@ -340,18 +394,45 @@ fun HomeScreen(
             userScrollEnabled = !editingLayout && reorder.draggingKey == null && !resizing,
             overscrollEffect = null,
         ) {
-            items(reorder.keys.mapNotNull(entriesByKey::get), key = { FavoritesReorderState.itemKey(it.key) }) { entry ->
+            itemsIndexed(reorder.keys.mapNotNull(entriesByKey::get), key = { _, entry -> FavoritesReorderState.itemKey(entry.key) }) { index, entry ->
                 val grace = GraceWidget.fromKey(entry.key)
                 val widget = drafts[entry.key] ?: entry.widget
                 val app = uiState.findItem(entry.key)
+                // Aurora V: contiguous favorites share one taller card; the
+                // first row carries its title, the last closes the shape.
+                val orderedEntries = reorder.keys.mapNotNull(entriesByKey::get)
+                fun isFavorite(candidate: com.galaxyrio.gracelauncher.data.PopupItem?) =
+                    candidate != null && GraceWidget.fromKey(candidate.key) == null &&
+                        (drafts[candidate.key] ?: candidate.widget) == null &&
+                        uiState.findItem(candidate.key) != null
+                val favoriteCard = isFavorite(entry)
+                val favoriteFirst = favoriteCard && !isFavorite(orderedEntries.getOrNull(index - 1))
+                val favoriteLast = favoriteCard && !isFavorite(orderedEntries.getOrNull(index + 1))
                 val dragging = reorder.draggingKey == entry.key
                 val offset by rememberReorderTranslation(reorder, entry.key)
                 var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
                 val currentStart by rememberUpdatedState(startDrag)
                 val currentDrag by rememberUpdatedState(drag)
                 Box(Modifier.fillMaxWidth()
-                    // Keep the scroll viewport full-width; only ordinary rows reserve list gutters.
-                    .padding(horizontal = if (widget?.widgetFullWidth == true) 0.dp else uiState.settings.listAppearance.horizontalPadding)
+                    // Aurora V column: generous side margins, plus room on
+                    // the right so the A–Z rail sits outside the cards.
+                    .padding(
+                        start = if (widget?.widgetFullWidth == true) 0.dp else uiState.settings.listAppearance.horizontalPadding,
+                        end = if (widget?.widgetFullWidth == true) 0.dp else uiState.settings.listAppearance.horizontalPadding + 24.dp,
+                    )
+                    .then(
+                        if (favoriteCard) Modifier.auroraCard(
+                            RoundedCornerShape(
+                                topStart = if (favoriteFirst) 28.dp else 0.dp,
+                                topEnd = if (favoriteFirst) 28.dp else 0.dp,
+                                bottomStart = if (favoriteLast) 28.dp else 0.dp,
+                                bottomEnd = if (favoriteLast) 28.dp else 0.dp,
+                            ),
+                        ).padding(
+                            top = if (favoriteFirst) 14.dp else 2.dp,
+                            bottom = if (favoriteLast) 14.dp else 2.dp,
+                        ) else Modifier,
+                    )
                     .then(if (dragging) Modifier else Modifier.animateItem())
                     .zIndex(if (dragging || reorder.drop?.key == entry.key) 3f else if (selectedWidget == entry.key) 2f else 0f)
                     .graphicsLayer { translationY = offset }
@@ -386,10 +467,20 @@ fun HomeScreen(
                                     }
                                 }
                             })
-                        grace == GraceWidget.ClockCalendar -> HomeClockHeader(now, event, onDateClick, onClockClick,
+                        grace == GraceWidget.ClockCalendar -> Column(
+                            Modifier.fillMaxWidth().padding(bottom = 16.dp)
+                                .auroraCard(RoundedCornerShape(28.dp))
+                                .padding(top = 14.dp, bottom = 8.dp)
+                                .testTag("aurora_today_card"),
+                        ) {
+                            AuroraCardTitle(
+                                stringResource(R.string.usage_day),
+                                Modifier.padding(horizontal = LauncherLayout.ContentInset + 8.dp),
+                            )
+                            HomeClockHeader(now, event, onDateClick, onClockClick,
                             onCalendarClick = onCalendarClick, onCalendarLongClick = onCalendarLongClick,
                             showBattery = true,
-                            clockStyle = uiState.settings.clockStyle,
+                            clockStyle = uiState.settings.clockStyle.auroraCompact(),
                             weather = uiState.weather.snapshot?.current.takeIf { uiState.settings.weatherEnabled &&
                                 !uiState.isLoadingSettings && !uiState.settingsLoadFailed },
                             weatherSnapshot = uiState.weather.snapshot.takeIf { uiState.settings.weatherEnabled &&
@@ -404,6 +495,7 @@ fun HomeScreen(
                             deprioritizeAllDay = uiState.settings.calendar.deprioritizeAllDay,
                             interactive = inputEnabled, onLongClick = {}, onWeatherClick = onWeatherClick,
                             clockActive = inputEnabled)
+                        }
                         // Keep the slot while empty so its height springs to zero instead of
                         // disappearing in one measure pass. Following rows flow into the gap.
                         grace == GraceWidget.Media -> Box(Modifier.fillMaxWidth().animateContentSize(
@@ -428,7 +520,14 @@ fun HomeScreen(
                                 reorder.finish(cancelled)
                                 if (!cancelled && !homeLayout.editingLocked) selectedWidget = entry.key
                             })
-                        app != null -> {
+                        app != null -> Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            if (favoriteFirst) AuroraCardTitle(
+                                stringResource(R.string.settings_folder_favorites),
+                                Modifier.padding(
+                                    start = LauncherLayout.ContentInset + 8.dp,
+                                    bottom = 8.dp,
+                                ),
+                            )
                             val categoryIcon = categoryIcons[homeContent.owners[entry.key]] ?: CategoryIcon.None
                             val folder = app.folderId?.let(favoriteFolders::get)
                             if (folder?.isWidgetStack == true) com.galaxyrio.gracelauncher.ui.widgets.WidgetStack(folder, uiState,
