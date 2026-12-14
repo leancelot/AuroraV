@@ -12,6 +12,10 @@ import android.widget.Toast
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberOverscrollEffect
@@ -406,7 +410,14 @@ private fun SearchResultRow(label: String, key: String, first: Boolean, badge: S
     onLongClick: (() -> Unit)?, icon: @Composable (Modifier) -> Unit) {
     val appearance = LocalLauncherAppearance.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
+    // Aurora V: the first result (what Enter opens) sits on a glass card so
+    // the target is obvious at a glance, not just bold with a dot.
     Row(Modifier.fillMaxWidth().heightIn(min = LauncherLayout.RowMinHeight).testTag(key)
+        .then(if (first) Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+            .background(appearance.text.copy(alpha = 0.13f), RoundedCornerShape(18.dp))
+            .border(1.dp, Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.06f))), RoundedCornerShape(18.dp))
+            else Modifier)
         .clip(LauncherLayout.RowShape).combinedClickable(onClick = { onClick(bounds) }, onLongClick = onLongClick)
         .semantics { selected = first }.padding(LauncherLayout.ContentInset), verticalAlignment = Alignment.CenterVertically) {
         if (!hideIcon) {
@@ -418,7 +429,10 @@ private fun SearchResultRow(label: String, key: String, first: Boolean, badge: S
             Text(label, Modifier.weight(1f, fill = false).testTag(key + ":label"), color = appearance.text,
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = if (first) FontWeight.Bold else FontWeight.Normal, shadow = appearance.textShadow),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (first) Box(Modifier.padding(start = 8.dp).size(5.dp).background(appearance.text, CircleShape).testTag("search_first_result_dot"))
+            if (first) Text("↵", Modifier.padding(start = 8.dp)
+                .background(appearance.text.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 1.dp).testTag("search_first_result_dot"),
+                color = appearance.text, style = MaterialTheme.typography.labelMedium)
             if (badge != null) Text(badge, Modifier.padding(start = 8.dp).testTag(key + ":badge"), color = appearance.text.copy(alpha = 0.7f),
                 style = MaterialTheme.typography.labelMedium.copy(shadow = appearance.textShadow), maxLines = 1)
         }

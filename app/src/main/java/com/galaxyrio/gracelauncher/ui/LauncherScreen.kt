@@ -1472,10 +1472,15 @@ internal fun LauncherScreen(
                     selectedLetter = null
                 } else {
                     selectedLetter = letter
-                    // Offset zero uses the list's leading content padding.
-                    // LazyColumn clamps this request when the remaining apps
-                    // cannot fill the viewport; do not append phantom space.
-                    drawerState.requestScrollToItem(model.indexOfSection(letter))
+                    // Aurora V: anchor the chosen section near the top, not
+                    // at the drawer's leading padding (which sits ~28% down
+                    // the screen and left the section's apps in the lower
+                    // half). The scroll offset is measured from that padding,
+                    // so shift by the difference to the top anchor.
+                    val anchorOffset = with(LocalDensity.current) {
+                        (drawerTop - statusBarHeight - 8.dp).roundToPx()
+                    }.coerceAtLeast(0)
+                    drawerState.requestScrollToItem(model.indexOfSection(letter), anchorOffset)
                     drawerOpen = true
                 }
             },

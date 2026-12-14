@@ -1,5 +1,7 @@
 package com.galaxyrio.gracelauncher.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.heightIn
@@ -8,6 +10,10 @@ import androidx.compose.foundation.layout.size
 import com.galaxyrio.gracelauncher.ui.theme.FontShadowText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
@@ -26,12 +32,23 @@ internal fun AppListSectionHeader(label: String, modifier: Modifier = Modifier, 
     // Keep the drawer's section anchor, but remove the heading's entire height in both surfaces.
     if (list.hideSymbol) return
     val lineHeight = (list.symbolText.size * 4f / 3f).sp
-    val style = listLabelStyle(text = list.symbolText).copy(lineHeight = lineHeight, letterSpacing = 0.sp)
+    // Aurora V: section letters read as glass pills — bold, slightly larger,
+    // on a translucent chip with a fine luminous edge, so the drawer sections
+    // are unmistakable while scrubbing the alphabet.
+    val style = listLabelStyle(text = list.symbolText).copy(
+        lineHeight = lineHeight, letterSpacing = 0.sp,
+        fontWeight = FontWeight.Bold, fontSize = (list.symbolText.size + 2f).sp)
     val headerModifier = modifier.heightIn(min = 44.dp)
         .absoluteOffset(x = list.symbolHorizontalOffset.dp)
         .padding(start = LauncherLayout.ContentInset, end = LauncherLayout.ContentInset, top = 12.dp)
         .semantics { heading() }
-    if (icon == null) Text(label, headerModifier, style = style)
+    if (icon == null) Box(headerModifier) {
+        Text(label, Modifier
+            .background(style.color.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+            .border(1.dp, Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.06f))), RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 2.dp), style = style)
+    }
     else {
         val letterSize = rememberTextMeasurer().measure("C", style = style, maxLines = 1).size
         val iconSize = with(LocalDensity.current) { lineHeight.toDp() }

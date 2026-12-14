@@ -9,6 +9,7 @@ import android.os.UserHandle
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.layout.Box
@@ -597,7 +598,14 @@ internal fun RowScope.AppNotificationRowContent(
                 if (index > 0) Spacer(Modifier.height(6.dp))
                 else if (showLabel) Spacer(Modifier.height(2.dp))
                 notificationContent(notification) {
-                    Column {
+                    // Aurora V: inline notifications sit on a glass card with
+                    // a luminous edge, clearly separate from the app name —
+                    // swipe gestures (dismiss/open) keep working on the card.
+                    Column(Modifier.fillMaxWidth()
+                        .background(titleStyle.color.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                        .border(1.dp, Brush.verticalGradient(listOf(
+                            Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.05f))), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)) {
                         val title = previewTitle(notification.sourceLabel, notification.title, notification.text, reduceRepeatedSenders,
                             appName = notification.sourceLabel.ifBlank { if (showLabel) label else "" })
                         val firstButton = if (!showLabel && index == 0) titleButton else null
