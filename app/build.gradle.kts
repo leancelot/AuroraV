@@ -16,11 +16,18 @@ android {
     // App novo isolado: fontes proprias, sem codigo do Grace.
     sourceSets {
         getByName("main") {
-            java.srcDirs("src-novo/java")
-            res.srcDirs("src-novo/res")
+            kotlin.directories.clear()
+            kotlin.directories.add(file("src-novo/java").path)
+            java.directories.clear()
+            res.directories.clear()
+            res.directories.add(file("src-novo/res").path)
             manifest.srcFile("src-novo/AndroidManifest.xml")
         }
-        getByName("test") { java.setSrcDirs(listOf("src-novo/test")) }
+        getByName("test") {
+            kotlin.directories.clear()
+            kotlin.directories.add(file("src-novo/test").path)
+            java.directories.clear()
+        }
     }
     signingConfigs {
         create("aurora") {
