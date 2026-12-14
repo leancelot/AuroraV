@@ -1048,7 +1048,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** Reads a local provider or the latest Gadgetbridge push; never starts a network weather request. */
     fun refreshWeather(force: Boolean = true) {
         val state = _uiState.value
-        if (state.isLoadingSettings || state.settingsLoadFailed) { // Aurora V: clima do card Hoje sempre ligado (fonte local do Grace)
+        if (state.isLoadingSettings || state.settingsLoadFailed || !state.settings.weatherEnabled) {
             weatherLoadJob?.cancel()
             lastWeatherRefresh = 0L
             lastWeatherRequest = null
@@ -1220,7 +1220,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun ensureScheduleAccess(): Boolean {
         val state = _uiState.value
         if (state.isLoadingSettings || state.settingsLoadFailed) return false
-        if (!hasCalendarPermission()) { // Aurora V: agenda do card Hoje; permissão só no uso, sem ela degrada
+        if (!state.settings.calendarAgenda || !hasCalendarPermission()) {
             pendingScheduleRead = null
             // The physical provider read may still be finishing. Do not let a later
             // re-enable/grant coalesce with this now-invalid request.
@@ -1236,7 +1236,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun adoptCalendarSnapshot(snapshot: CalendarSnapshot?) {
         val state = _uiState.value
         if (state.isLoadingSettings || state.settingsLoadFailed) return
-        if (!hasCalendarPermission()) { // Aurora V: agenda do card Hoje; permissão só no uso, sem ela degrada
+        if (!state.settings.calendarAgenda || !hasCalendarPermission()) {
             _uiState.update { it.copy(events = emptyList(), scheduleStatus =
                 if (it.settings.calendarAgenda) ScheduleStatus.PermissionRequired else ScheduleStatus.Ready) }
             return
