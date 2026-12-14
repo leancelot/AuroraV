@@ -1452,6 +1452,7 @@ internal fun LauncherScreen(
             tween(if (homePager.isScrollInProgress || editingWidgetScreen || editingHomeContent) 90 else 180), label = "pagingAlphabet",
         )
         val showHomeAlphabet = alphabet.showsOnHome(uiState.settings.hideAlphabet)
+        val density = LocalDensity.current
         if (!editingHome) AlphabetRail(
             includeHome = homeEnabled,
             enabled = !homePager.isScrollInProgress && !editingWidgetScreen && !editingHomeContent,
@@ -1477,7 +1478,7 @@ internal fun LauncherScreen(
                     // the screen and left the section's apps in the lower
                     // half). The scroll offset is measured from that padding,
                     // so shift by the difference to the top anchor.
-                    val anchorOffset = with(LocalDensity.current) {
+                    val anchorOffset = with(density) {
                         (drawerTop - statusBarHeight - 8.dp).roundToPx()
                     }.coerceAtLeast(0)
                     drawerState.requestScrollToItem(model.indexOfSection(letter), anchorOffset)
