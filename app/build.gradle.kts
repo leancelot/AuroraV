@@ -10,8 +10,8 @@ android {
         applicationId = "app.aurorav.next"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0-novo"
+        versionCode = 2
+        versionName = "0.2.0-novo"
     }
     // App novo isolado: fontes proprias, sem codigo do Grace.
     sourceSets {
@@ -44,6 +44,7 @@ android {
         // CI existente roda assembleDebug: debug otimizado e assinado com a
         // chave fixa quando o segredo esta presente.
         debug {
+            optimization { enable = true }
             if (!System.getenv("AURORA_KEYSTORE_PATH").isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("aurora")
             }

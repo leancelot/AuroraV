@@ -9,23 +9,21 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.app.ActivityManager
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.CalendarContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,6 +32,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -54,9 +54,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
@@ -71,19 +71,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import java.net.HttpURLConnection
 import java.net.URL
@@ -106,6 +115,48 @@ private val Ink = Color(0xFF1D1B16)
 private val InkSoft = Color(0xFF5A554B)
 private val Accent = Color(0xFFB7791F)
 
+/**
+ * Animacoes de vidro liquido: deformacao elastica (squash & stretch) com
+ * mola interrompivel, sempre na camada de desenho (graphicsLayer), sem
+ * recompor a arvore a cada quadro. Em aparelho fraco/economia de bateria,
+ * [reduced] troca as molas por movimento seco, sem overshoot nem brilho.
+ */
+private object AuroraPerf { var reduced = false }
+
+private fun glassSpring(): AnimationSpec<Float> =
+    if (AuroraPerf.reduced) spring(dampingRatio = 1f, stiffness = 520f)
+    else spring(dampingRatio = 0.62f, stiffness = 380f)
+
+private fun pressSpring(): AnimationSpec<Float> =
+    if (AuroraPerf.reduced) spring(dampingRatio = 1f, stiffness = 900f)
+    else spring(dampingRatio = 0.52f, stiffness = 720f)
+
+/** Comprime ao pressionar e volta esticando um pouco, como vidro flexivel. */
+@Composable
+private fun Modifier.glassSquash(pressed: Boolean, squashY: Float = 0.93f): Modifier {
+    val sx = animateFloatAsState(if (pressed) 0.975f else 1f, pressSpring(), label = "glassSx")
+    val sy = animateFloatAsState(if (pressed) squashY else 1f, pressSpring(), label = "glassSy")
+    return graphicsLayer { scaleX = sx.value; scaleY = sy.value }
+}
+
+/** Entrada elastica: nasce comprimido e estica ate o tamanho final. */
+@Composable
+private fun Modifier.glassEntrance(delayMs: Int = 0): Modifier {
+    val p = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        if (delayMs > 0) delay(delayMs.toLong())
+        p.animateTo(1f, glassSpring())
+    }
+    return graphicsLayer {
+        val v = p.value
+        alpha = v.coerceIn(0f, 1f)
+        scaleX = 0.97f + 0.03f * v
+        scaleY = 0.90f + 0.10f * v
+        translationY = (1f - v) * 36f
+        transformOrigin = TransformOrigin(0.5f, 0f)
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -119,6 +170,11 @@ class MainActivity : ComponentActivity() {
                 window.attributes = attrs
             }
         } catch (_: Exception) { }
+        AuroraPerf.reduced = try {
+            val pm = getSystemService(PowerManager::class.java)
+            val am = getSystemService(ActivityManager::class.java)
+            (pm?.isPowerSaveMode == true) || (am?.isLowRamDevice == true)
+        } catch (_: Exception) { false }
         setContent {
             MaterialTheme(colorScheme = lightColorScheme()) { AuroraHome() }
         }
@@ -237,6 +293,17 @@ private fun AuroraHome() {
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
     val favorites = remember { mutableStateListOf<String>() }
     var drawerOpen by remember { mutableStateOf(false) }
+    var drawerMounted by remember { mutableStateOf(false) }
+    val drawerProgress = remember { Animatable(0f) }
+    LaunchedEffect(drawerOpen) {
+        if (drawerOpen) {
+            drawerMounted = true
+            drawerProgress.animateTo(1f, glassSpring())
+        } else if (drawerMounted) {
+            drawerProgress.animateTo(0f, glassSpring())
+            drawerMounted = false
+        }
+    }
     var drawerLetter by remember { mutableStateOf<String?>(null) }
     var menuApp by remember { mutableStateOf<AppEntry?>(null) }
     var now by remember { mutableStateOf(Date()) }
@@ -282,6 +349,15 @@ private fun AuroraHome() {
         // Coluna estreita a esquerda, como na ilustracao aprovada.
         Column(
             Modifier
+                .graphicsLayer {
+                    // A home comprime e recua enquanto a gaveta estica por cima.
+                    val v = drawerProgress.value
+                    scaleX = 1f - 0.02f * v
+                    scaleY = 1f - 0.045f * v
+                    alpha = 1f - 0.35f * v
+                    translationY = -26f * v
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                }
                 .statusBarsPadding()
                 .padding(start = screenW * 0.07f, top = 56.dp)
                 .width(screenW * 0.62f)
@@ -295,6 +371,7 @@ private fun AuroraHome() {
                 }
         ) {
             HojeCard(
+                modifier = Modifier.glassEntrance(0),
                 now = now,
                 weather = weather,
                 event = event,
@@ -314,6 +391,7 @@ private fun AuroraHome() {
             )
             Spacer(Modifier.height(14.dp))
             FavoritosCard(
+                modifier = Modifier.glassEntrance(90),
                 favorites = favoriteApps,
                 onOpen = { launchApp(context, it) },
                 onLongPress = { menuApp = it },
@@ -325,11 +403,20 @@ private fun AuroraHome() {
             onLetter = { letter -> drawerLetter = letter; drawerOpen = true },
         )
 
-        AnimatedVisibility(
-            visible = drawerOpen,
-            enter = slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 3 } + fadeIn(),
-            exit = slideOutVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 3 } + fadeOut(),
-        ) {
+        if (drawerMounted) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        // Gaveta nasce comprimida embaixo e estica como vidro.
+                        val v = drawerProgress.value
+                        alpha = v.coerceIn(0f, 1f)
+                        scaleX = 0.96f + 0.04f * v
+                        scaleY = 0.86f + 0.14f * v
+                        translationY = (1f - v) * 110f
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                    }
+            ) {
             Drawer(
                 apps = apps,
                 favorites = favorites,
@@ -338,54 +425,108 @@ private fun AuroraHome() {
                 onOpen = { app -> drawerOpen = false; launchApp(context, app) },
                 onLongPress = { menuApp = it },
             )
+            }
         }
     }
 
     menuApp?.let { app ->
         val isFav = favorites.contains(app.key)
-        AlertDialog(
+        Dialog(
             onDismissRequest = { menuApp = null },
-            title = { Text(app.label) },
-            text = { Text(if (isFav) "Remover dos favoritos?" else "Adicionar aos favoritos?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (isFav) favorites.remove(app.key) else favorites.add(app.key)
-                    FavoritesStore(context).save(favorites)
-                    menuApp = null
-                }) { Text(if (isFav) "Remover" else "Favoritar") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        menuApp = null
-                        try {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                                    .setData(Uri.parse("package:${app.pkg}"))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        } catch (_: Exception) { }
-                    }) { Text("Detalhes") }
-                    TextButton(onClick = { menuApp = null }) { Text("Cancelar") }
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            val p = remember { Animatable(0f) }
+            LaunchedEffect(Unit) { p.animateTo(1f, glassSpring()) }
+            CardSurface(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp)
+                    .graphicsLayer {
+                        val v = p.value
+                        alpha = v.coerceIn(0f, 1f)
+                        scaleX = 0.94f + 0.06f * v
+                        scaleY = 0.84f + 0.16f * v
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                    }
+            ) {
+                Column {
+                    Text(app.label, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (isFav) "Remover dos favoritos?" else "Adicionar aos favoritos?",
+                        color = InkSoft, fontSize = 14.sp,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            menuApp = null
+                            try {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                        .setData(Uri.parse("package:${app.pkg}"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            } catch (_: Exception) { }
+                        }) { Text("Detalhes", color = InkSoft) }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { menuApp = null }) { Text("Cancelar", color = InkSoft) }
+                        TextButton(onClick = {
+                            if (isFav) favorites.remove(app.key) else favorites.add(app.key)
+                            FavoritesStore(context).save(favorites)
+                            menuApp = null
+                        }) { Text(if (isFav) "Remover" else "Favoritar", color = Accent) }
+                    }
                 }
-            },
-        )
+            }
+        }
     }
 }
 
 @Composable
 private fun CardSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(28.dp)
     Box(
         modifier
-            .clip(RoundedCornerShape(28.dp))
-            .background(CardColor)
-            .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(28.dp))
-            .padding(horizontal = 20.dp, vertical = 16.dp)
-    ) { content() }
+            .shadow(14.dp, shape, clip = false)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFAFFFFFF), CardColor, Color(0xF2F1EADD))
+                )
+            )
+            // Borda luminosa fina: clara em cima, quase some embaixo.
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.95f),
+                        Color.White.copy(alpha = 0.30f),
+                        Accent.copy(alpha = 0.16f),
+                    )
+                ),
+                shape,
+            )
+    ) {
+        if (!AuroraPerf.reduced) {
+            // Brilho especular sutil descendo do topo, como luz no vidro.
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = 0.38f),
+                            0.42f to Color.Transparent,
+                        )
+                    )
+            )
+        }
+        Box(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) { content() }
+    }
 }
 
 @Composable
 private fun HojeCard(
+    modifier: Modifier = Modifier,
     now: Date,
     weather: String?,
     event: NextEvent?,
@@ -395,7 +536,7 @@ private fun HojeCard(
     val ptBr = Locale("pt", "BR")
     val time = SimpleDateFormat("HH:mm", ptBr).format(now)
     val date = SimpleDateFormat("EEE, d 'de' MMM", ptBr).format(now)
-    CardSurface(Modifier.fillMaxWidth()) {
+    CardSurface(modifier.fillMaxWidth()) {
         Column {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Text("Hoje", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -404,18 +545,26 @@ private fun HojeCard(
                     Text(weather, color = InkSoft, fontSize = 12.sp)
                 }
             }
+            val clockInteraction = remember { MutableInteractionSource() }
+            val clockPressed by clockInteraction.collectIsPressedAsState()
             Text(
                 time,
                 color = Ink,
                 fontSize = 40.sp,
                 fontWeight = FontWeight.Light,
-                modifier = Modifier.clickable { onTapClock() },
+                modifier = Modifier
+                    .glassSquash(clockPressed, squashY = 0.95f)
+                    .clickable(interactionSource = clockInteraction, indication = null) { onTapClock() },
             )
+            val dateInteraction = remember { MutableInteractionSource() }
+            val datePressed by dateInteraction.collectIsPressedAsState()
             Text(
                 date,
                 color = InkSoft,
                 fontSize = 13.sp,
-                modifier = Modifier.clickable { onTapDate() },
+                modifier = Modifier
+                    .glassSquash(datePressed, squashY = 0.92f)
+                    .clickable(interactionSource = dateInteraction, indication = null) { onTapDate() },
             )
             if (event != null) {
                 Spacer(Modifier.height(8.dp))
@@ -435,11 +584,12 @@ private fun HojeCard(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FavoritosCard(
+    modifier: Modifier = Modifier,
     favorites: List<AppEntry>,
     onOpen: (AppEntry) -> Unit,
     onLongPress: (AppEntry) -> Unit,
 ) {
-    CardSurface(Modifier.fillMaxWidth()) {
+    CardSurface(modifier.fillMaxWidth()) {
         Column {
             Text("Favoritos", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
@@ -463,18 +613,16 @@ private fun AppRow(
     onOpen: (AppEntry) -> Unit,
     onLongPress: (AppEntry) -> Unit,
 ) {
-    var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        if (pressed) 0.985f else 1f,
-        spring(stiffness = Spring.StiffnessHigh),
-        label = "press",
-    )
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Row(
         Modifier
             .fillMaxWidth()
-            .scale(scale)
+            .glassSquash(pressed)
             .clip(RoundedCornerShape(14.dp))
             .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
                 onClick = { onOpen(app) },
                 onLongClick = { onLongPress(app) },
             )
@@ -494,34 +642,53 @@ private fun AppRow(
 @Composable
 private fun AlphabetRail(modifier: Modifier = Modifier, onLetter: (String) -> Unit) {
     val letters = remember { ('A'..'Z').map { it.toString() } + "#" }
-    var active by remember { mutableStateOf<String?>(null) }
+    var activeIndex by remember { mutableStateOf(-1) }
+    val haptics = LocalHapticFeedback.current
+    fun pick(idx: Int) {
+        if (idx != activeIndex) {
+            activeIndex = idx
+            if (!AuroraPerf.reduced) {
+                try { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) { }
+            }
+            onLetter(letters[idx])
+        }
+    }
     Column(
         modifier.pointerInput(letters) {
             detectDragGestures(
                 onDragStart = { offset ->
-                    val idx = (offset.y / size.height * letters.size).toInt().coerceIn(0, letters.lastIndex)
-                    active = letters[idx]; onLetter(letters[idx])
+                    pick((offset.y / size.height * letters.size).toInt().coerceIn(0, letters.lastIndex))
                 },
                 onDrag = { change, _ ->
-                    val idx = (change.position.y / size.height * letters.size).toInt().coerceIn(0, letters.lastIndex)
-                    if (letters[idx] != active) { active = letters[idx]; onLetter(letters[idx]) }
+                    pick((change.position.y / size.height * letters.size).toInt().coerceIn(0, letters.lastIndex))
                 },
-                onDragEnd = { active = null },
-                onDragCancel = { active = null },
+                onDragEnd = { activeIndex = -1 },
+                onDragCancel = { activeIndex = -1 },
             )
         },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        letters.forEach { letter ->
-            val isActive = letter == active
+        letters.forEachIndexed { index, letter ->
+            val dist = if (activeIndex < 0) 99 else kotlin.math.abs(index - activeIndex)
+            // Letra sob o polegar amplia; vizinhas acompanham, como lupa de vidro.
+            val target = when (dist) { 0 -> 1.65f; 1 -> 1.28f; 2 -> 1.12f; else -> 1f }
+            val letterScale = animateFloatAsState(target, pressSpring(), label = "letter")
+            val isActive = dist == 0
             Text(
                 letter,
                 color = Color.White.copy(alpha = if (isActive) 1f else 0.75f),
-                fontSize = if (isActive) 15.sp else 11.sp,
+                fontSize = 11.sp,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onLetter(letter) }
+                    .graphicsLayer { scaleX = letterScale.value; scaleY = letterScale.value }
+                    .clip(RoundedCornerShape(10.dp))
+                    .then(
+                        if (isActive) Modifier
+                            .background(Color.White.copy(alpha = 0.22f))
+                            .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        else Modifier
+                    )
+                    .clickable { pick(index); activeIndex = -1 }
                     .padding(horizontal = 6.dp, vertical = 1.dp),
             )
         }
@@ -538,6 +705,8 @@ private fun Drawer(
     onLongPress: (AppEntry) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -585,7 +754,19 @@ private fun Drawer(
                 keyboardActions = KeyboardActions(onSearch = {
                     filtered.firstOrNull()?.let(onOpen)
                 }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                shape = RoundedCornerShape(18.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.White.copy(alpha = 0.75f),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.28f),
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    cursorColor = Accent,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { searchFocused = it.isFocused }
+                    .glassSquash(searchFocused, squashY = 1.06f)
+                    .focusRequester(focus),
             )
             Spacer(Modifier.height(10.dp))
             LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
@@ -604,7 +785,7 @@ private fun Drawer(
                     }
                 }
             }
-            TextButton(onClick = onClose) { Text("Voltar", color = Color.White) }
+            TextButton(onClick = { keyboard?.hide(); onClose() }) { Text("Voltar", color = Color.White) }
             Spacer(Modifier.height(24.dp))
         }
         AlphabetRail(
@@ -625,11 +806,19 @@ private fun DrawerRow(
     onOpen: (AppEntry) -> Unit,
     onLongPress: (AppEntry) -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Row(
         Modifier
             .fillMaxWidth()
+            .glassSquash(pressed)
             .clip(RoundedCornerShape(14.dp))
-            .combinedClickable(onClick = { onOpen(app) }, onLongClick = { onLongPress(app) })
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = { onOpen(app) },
+                onLongClick = { onLongPress(app) },
+            )
             .padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
