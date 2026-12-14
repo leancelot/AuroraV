@@ -45,7 +45,7 @@ internal fun PopupAppRow(
     val swipeLeft = stringResource(R.string.grace_button_swipe_left)
     val swipeRight = stringResource(R.string.grace_button_swipe_right)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag(tag)
             .semantics {
                 if (!showNames && !hiddenIcon) contentDescription = item.label
                 if (enabled) customActions = buildList {
@@ -59,7 +59,7 @@ internal fun PopupAppRow(
             }
             .popupRowGestureInput(item.key, enabled, LocalPopupGestureSettings.current, resolve,
                 perform = { perform(it, bounds()) })
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .combinedClickable(enabled = enabled, onLongClick = onDetails, onClick = { onLaunch(bounds()) },
                 onDoubleClick = if (resolve(PopupGesture.DoubleTap) != null) ({
                     perform(PopupGesture.DoubleTap, bounds())
@@ -69,7 +69,7 @@ internal fun PopupAppRow(
     ) {
         AppNotificationRowContent(item.label, listOfNotNull(notification), showNames || hiddenIcon,
             icon = if (hiddenIcon) null else { iconModifier ->
-                AppIcon(item, iconModifier.testTag("$tag:icon").then(trackAnchor), size = 36.dp, display = display)
+                AppIcon(item, iconModifier.testTag("$tag:icon").then(trackAnchor), size = 38.dp, display = display)
             },
             onOpenPopup = onOpenPopup?.let { open -> { open(bounds()) } },
             buttonEnabled = enabled, buttonTag = "popup_notification_arrow:${item.key}", openDescription = item.label,

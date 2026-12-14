@@ -51,8 +51,8 @@ internal fun listLabelStyle(
     val color = if (onWallpaper) resolvedFontColor(text.color, onWallpaper = true)
         else MaterialTheme.colorScheme.onSurface
     return MaterialTheme.typography.bodyLarge.copy(fontFamily = rememberAppFontFamily(text.fontId),
-        fontSize = text.size.sp, lineHeight = (text.size * 1.5f).sp, fontWeight = FontWeight.Normal,
-        color = color, letterSpacing = 0.2.sp, shadow = if (onWallpaper) wallpaper.textShadow else null)
+        fontSize = text.size.sp, lineHeight = (text.size * 1.35f).sp, fontWeight = FontWeight.Medium,
+        color = color, letterSpacing = 0.15.sp, shadow = if (onWallpaper) wallpaper.textShadow else null)
 }
 
 @Composable

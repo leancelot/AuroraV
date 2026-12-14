@@ -2,6 +2,7 @@ package com.galaxyrio.gracelauncher.ui.overlays
 
 import androidx.compose.animation.core.Animatable
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import com.galaxyrio.gracelauncher.ui.components.LocalLauncherInputEnabled
@@ -23,6 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -255,13 +258,13 @@ fun ShortcutPopup(
             Modifier.fillMaxWidth().padding(horizontal = 6.dp)
                 .heightIn(min = 48.dp)
                 .testTag("shortcut_header")
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .combinedClickable(enabled = !isFolder || onEdit != null,
                     onLongClick = { onDetails(app) }, onClick = { if (isFolder) onDetails(app) else onLaunchApp() })
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LauncherIcon(LauncherSymbol.Outbound, Modifier.size(19.dp))
+            LauncherIcon(LauncherSymbol.Outbound, Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
             Text(app.label, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -450,8 +453,12 @@ internal fun SwipeRevealPanel(
                             progressBarRangeInfo = ProgressBarRangeInfo(spatial.value.coerceIn(0f, 1f), 0f..1f)
                         }.graphicsLayer { alpha = (spatial.value * 12f).coerceIn(0f, 1f) },
                         shape = PopupContainerShape(anchor, spatial.value),
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 16.dp * spatial.value.coerceIn(0f, 1f),
+                        // Aurora glass: translucency + a fine luminous edge,
+                        // no backdrop blur cost.
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, Brush.verticalGradient(listOf(
+                            Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.08f)))),
+                        shadowElevation = 12.dp * spatial.value.coerceIn(0f, 1f),
                     ) {}
                     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
                         Column(Modifier.padding(horizontal = if (edgeToEdgeContent) 0.dp else 6.dp, vertical = 12.dp)) {
@@ -472,7 +479,7 @@ internal fun SwipeRevealPanel(
             val top = (anchor.center.y - origin.y - panel.height / 2f).roundToInt()
                 .coerceIn(margin, (constraints.maxHeight - panel.height - margin).coerceAtLeast(margin))
             val target = Rect(left.toFloat(), top.toFloat(), (left + panel.width).toFloat(), (top + panel.height).toFloat())
-            val frame = popupMorphFrame(anchor.translate(-origin), target, spatial.value, 24.dp.toPx())
+            val frame = popupMorphFrame(anchor.translate(-origin), target, spatial.value, 28.dp.toPx())
             val container = measurables[0].measure(Constraints.fixed(
                 frame.bounds.width.roundToInt().coerceAtLeast(1), frame.bounds.height.roundToInt().coerceAtLeast(1),
             ))
@@ -492,7 +499,7 @@ internal fun SwipeRevealPanel(
 private class PopupContainerShape(private val anchor: Rect, private val progress: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val start = minOf(anchor.width, anchor.height).coerceAtLeast(1f) / 2f
-        val radius = androidx.compose.ui.util.lerp(start, with(density) { 24.dp.toPx() }, progress.coerceAtLeast(0f))
+        val radius = androidx.compose.ui.util.lerp(start, with(density) { 28.dp.toPx() }, progress.coerceAtLeast(0f))
             .coerceIn(0f, size.minDimension / 2f)
         return Outline.Rounded(RoundRect(Rect(Offset.Zero, size), CornerRadius(radius)))
     }
