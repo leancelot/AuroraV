@@ -388,6 +388,12 @@ private fun LauncherRow(
             stringResource(R.string.app_has_notifications)
         else -> null
     }
+    // Aurora V press feedback: a whisper of scale/alpha, read in the layer phase.
+    val pressScale by animateFloatAsState(
+        if (pressed) 0.985f else 1f,
+        animationSpec = com.galaxyrio.gracelauncher.ui.theme.AuroraMotion.pressSpring,
+        label = "launcherRowPressScale",
+    )
     val highlight by animateColorAsState(
         // Keep the long-press state layer while a left action is being pulled.
         if (highlighted || pull != 0f) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.12f) else Color.Transparent,
@@ -450,7 +456,7 @@ private fun LauncherRow(
                     ({ perform(PopupGesture.DoubleTap) }) else null,
             ),
     ) {
-        Box(Modifier.fillMaxWidth().graphicsLayer { translationX = pullOffset }
+        Box(Modifier.fillMaxWidth().graphicsLayer { translationX = pullOffset; scaleX = pressScale; scaleY = pressScale; alpha = if (pressed) 0.92f else 1f }
             .then(if (framed) Modifier.padding(vertical = (rowPadding - AppStackInset.dp / 2).coerceAtLeast(0.dp)) else Modifier),
             contentAlignment = Alignment.CenterStart) {
             if (framed) {

@@ -9,6 +9,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -305,6 +306,11 @@ fun AlphabetRail(
                             val gaussian = exp(-(distance * distance) / (2f * waveRadius * waveRadius))
                             val extraPull = (state.inwardDistance * 0.35f).coerceIn(0f, basePull)
                             translationX = inwardDirection * (basePull + extraPull) * gaussian * wave
+                            // Aurora V magnifier: the letter under the thumb grows,
+                            // neighbours follow by distance, all in the layer phase.
+                            val magnify = 1f + 0.55f * gaussian * wave
+                            scaleX = magnify
+                            scaleY = magnify
                         }
                         .semantics {
                             contentDescription = description
@@ -372,7 +378,9 @@ fun AlphabetRail(
                         scaleX = 0.85f + wave * 0.15f
                         scaleY = scaleX
                     }
-                    .background(if (alphabet?.indicatorShape == IconShape.None) Color.Transparent else MaterialTheme.colorScheme.primary, indicatorShape)
+                    .background(if (alphabet?.indicatorShape == IconShape.None) Color.Transparent
+                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.88f), indicatorShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), indicatorShape)
                     .clearAndSetSemantics {},
                 contentAlignment = Alignment.Center,
             ) {

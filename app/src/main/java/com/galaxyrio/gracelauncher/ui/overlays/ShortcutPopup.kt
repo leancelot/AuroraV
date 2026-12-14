@@ -416,7 +416,7 @@ internal fun SwipeRevealPanel(
     }
     val spatial = remember(reveal) { Animatable(if (!reveal.animationsEnabled && reveal.expanded) 1f else 0f) }
     val effects = remember(reveal) { Animatable(spatial.value) }
-    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val spatialSpec = com.galaxyrio.gracelauncher.ui.theme.AuroraMotion.popupSpring
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     LaunchedEffect(reveal, spatialSpec, effectsSpec) {
         snapshotFlow { reveal.expanded }.collect { expanded ->

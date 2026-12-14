@@ -11,9 +11,9 @@ data class AlphabetAppearance(
     val pebbleRoundness: Int = IconDesign.DefaultPebbleRoundness,
     val squareCornerRadius: Int = 0,
     val cookieSides: Int = 4,
-    /** null anchors the bottom and uses the original 18dp step, irrespective of letter count. */
+    /** null anchors the bottom and uses the default letter step, irrespective of letter count. */
     val topPercent: Int? = null,
-    val bottomPercent: Int = 85,
+    val bottomPercent: Int = 90, // Aurora V: rail focused on the lower screen
     val freeMovement: Boolean = true,
     /** null preserves the legacy home-screen Hide alphabet preference. */
     val showOnHome: Boolean? = null,
@@ -54,7 +54,7 @@ data class AlphabetAppearance(
     } }
 
     companion object {
-        internal const val DefaultStepDp = 18f
+        internal const val DefaultStepDp = 16.5f // Aurora V: tighter letter step
         internal fun decode(value: JSONObject?): AlphabetAppearance {
             val defaults = AlphabetAppearance()
             return value?.let {

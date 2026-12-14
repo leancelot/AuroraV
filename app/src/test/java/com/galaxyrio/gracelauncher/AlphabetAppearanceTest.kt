@@ -41,16 +41,16 @@ class AlphabetAppearanceTest {
         }
     }
 
-    @Test fun automaticLayoutAnchorsTheBottomAndKeeps18DpForFewOrManyLetters() {
+    @Test fun automaticLayoutAnchorsTheBottomAndKeepsDefaultStepForFewOrManyLetters() {
         val value = AlphabetAppearance()
         for (count in 1..36) {
             val layout = value.layout(800f, count)
-            assertEquals(18f, layout.heightDp / count, .001f)
-            assertEquals(680f, layout.topDp + layout.heightDp, .001f)
+            assertEquals(16.5f, layout.heightDp / count, .001f)
+            assertEquals(720f, layout.topDp + layout.heightDp, .001f)
         }
         val before = value.layout(800f, 15)
         val after = value.layout(800f, 16)
-        assertEquals(18f, before.topDp - after.topDp, .001f)
+        assertEquals(16.5f, before.topDp - after.topDp, .001f)
     }
 
     @Test fun changingTheBottomTranslatesTheAutomaticRailWithoutChangingSpacing() {
@@ -66,7 +66,7 @@ class AlphabetAppearanceTest {
         assertEquals(280f, custom.topDp, .001f)
         assertEquals(400f, custom.heightDp, .001f)
         val reset = value.copy(topPercent = null).layout(800f, 20)
-        assertEquals(360f, reset.heightDp, .001f)
+        assertEquals(330f, reset.heightDp, .001f)
         assertEquals(custom.topDp + custom.heightDp, reset.topDp + reset.heightDp, .001f)
     }
 
@@ -74,16 +74,16 @@ class AlphabetAppearanceTest {
         val value = AlphabetAppearance()
         val phone = value.layout(800f, 28)
         val tablet = value.layout(1200f, 28)
-        assertEquals(504f, phone.heightDp, .001f)
+        assertEquals(462f, phone.heightDp, .001f)
         assertEquals(phone.heightDp, tablet.heightDp, .001f)
-        assertEquals(1200f * .85f, tablet.topDp + tablet.heightDp, .001f)
+        assertEquals(1200f * .90f, tablet.topDp + tablet.heightDp, .001f)
     }
 
     @Test fun tinyOrEmptyViewportsRemainFiniteAndNeverRunOffTheTop() {
         val value = AlphabetAppearance()
         val tiny = value.layout(240f, 30)
         assertEquals(0f, tiny.topDp, .001f)
-        assertEquals(204f, tiny.heightDp, .001f)
+        assertEquals(216f, tiny.heightDp, .001f)
         for (height in listOf(0f, -100f, Float.NaN, Float.POSITIVE_INFINITY)) {
             assertEquals(0f, value.layout(height, 30).heightDp, 0f)
         }

@@ -77,8 +77,9 @@ internal fun rememberLauncherListGestureConnection(
     val latestOnPullReady by rememberUpdatedState(onPullReady)
     return remember(effect, list, density, sensitivity, protectSwipeUp, protectSwipeDown, locked) {
         LauncherListGestureConnection(effect, list,
-            pullThreshold = with(density) { 96.dp.toPx() } / sensitivity,
-            flingThreshold = with(density) { 3000.dp.toPx() } / sensitivity,
+            // Aurora V: shorter deliberate pull so the drawer answers the finger sooner.
+            pullThreshold = with(density) { 72.dp.toPx() } / sensitivity,
+            flingThreshold = with(density) { 2200.dp.toPx() } / sensitivity,
             canTrigger = { latestCanTrigger(it) },
             onGesture = { latestOnGesture(it) },
             protectSwipeUp = protectSwipeUp,

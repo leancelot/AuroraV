@@ -15,8 +15,8 @@ android {
         applicationId = "app.aurorav.launcher"
         minSdk = 28
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2.0-aurora"
+        versionCode = 3
+        versionName = "0.3.0-aurora"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
