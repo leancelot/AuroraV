@@ -37,18 +37,13 @@ android {
         // CI existente roda assembleDebug: debug otimizado e assinado com a
         // chave fixa quando o segredo esta presente.
         debug {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            isDebuggable = false
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules-novo.pro")
+            optimization { enable = true }
             if (!System.getenv("AURORA_KEYSTORE_PATH").isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("aurora")
             }
         }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules-novo.pro")
+            optimization { enable = true }
             if (!System.getenv("AURORA_KEYSTORE_PATH").isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("aurora")
             }
