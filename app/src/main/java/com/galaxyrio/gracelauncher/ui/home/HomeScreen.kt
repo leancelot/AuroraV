@@ -167,34 +167,17 @@ private fun Modifier.auroraCardSegment(first: Boolean, last: Boolean): Modifier 
         bottomEnd = if (last) 28.dp else 0.dp,
     )
     return this.background(AuroraCardSurface, shape).drawBehind {
-        // Draw only this segment's share of the shared border: straight
-        // sides for middle rows, rounded corners only at the card ends.
-        // (Extending a full rounded rect past the row leaked arcs at
-        // every row boundary once the list clipped the overflow.)
         val radius = 28.dp.toPx()
-        val stroke = 1.dp.toPx()
-        val left = stroke / 2
-        val right = size.width - stroke / 2
-        val sideTop = if (first) radius else 0f
-        val sideBottom = if (last) size.height - radius else size.height
-        drawLine(AuroraCardBorder, Offset(left, sideTop), Offset(left, sideBottom), stroke)
-        drawLine(AuroraCardBorder, Offset(right, sideTop), Offset(right, sideBottom), stroke)
-        if (first) {
-            drawLine(AuroraCardBorder, Offset(radius, left), Offset(size.width - radius, left), stroke)
-            drawArc(AuroraCardBorder, 180f, 90f, false, Offset(left, left),
-                Size(radius * 2 - stroke, radius * 2 - stroke), style = Stroke(stroke))
-            drawArc(AuroraCardBorder, 270f, 90f, false, Offset(size.width - radius * 2 + stroke / 2, left),
-                Size(radius * 2 - stroke, radius * 2 - stroke), style = Stroke(stroke))
-        }
-        if (last) {
-            val bottom = size.height - stroke / 2
-            drawLine(AuroraCardBorder, Offset(radius, bottom), Offset(size.width - radius, bottom), stroke)
-            drawArc(AuroraCardBorder, 90f, 90f, false, Offset(left, size.height - radius * 2 + stroke / 2),
-                Size(radius * 2 - stroke, radius * 2 - stroke), style = Stroke(stroke))
-            drawArc(AuroraCardBorder, 0f, 90f, false,
-                Offset(size.width - radius * 2 + stroke / 2, size.height - radius * 2 + stroke / 2),
-                Size(radius * 2 - stroke, radius * 2 - stroke), style = Stroke(stroke))
-        }
+        val extend = radius + 2.dp.toPx()
+        val top = if (first) 0f else -extend
+        val bottom = if (last) size.height else size.height + extend
+        drawRoundRect(
+            color = AuroraCardBorder,
+            topLeft = Offset(0.5.dp.toPx(), top + 0.5.dp.toPx()),
+            size = Size(size.width - 1.dp.toPx(), bottom - top - 1.dp.toPx()),
+            cornerRadius = CornerRadius(radius, radius),
+            style = Stroke(width = 1.dp.toPx()),
+        )
     }
 }
 
