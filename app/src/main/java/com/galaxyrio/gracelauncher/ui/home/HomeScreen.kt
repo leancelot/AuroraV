@@ -190,8 +190,7 @@ private fun AuroraCardContent(content: @Composable () -> Unit) {
             darkText = true,
             textColor = AuroraCardText,
             textShadow = Shadow.None,
-            iconSize = minOf(appearance.iconSize, 48),
-            themedIcons = true,
+            iconSize = minOf(appearance.iconSize, 62),
         ),
         LocalWallpaperFontColor provides AuroraCardText,
         LocalContentColor provides AuroraCardText,
@@ -217,7 +216,7 @@ private fun ClockStyle.auroraCompact(): ClockStyle {
     return copy(
         // The approved "Hoje" card always shows the small clock and the
         // pt-BR date line, even if the saved style hid them.
-        visibility = visibility.copy(showClock = true, showWeekday = true, showDate = true, showBattery = false, showWeather = true),
+        visibility = visibility.copy(showClock = true, showWeekday = true, showDate = true),
         singleLine = singleLine.compact(),
         twoLines = twoLines.compact(),
         presets = presets.mapValues { it.value.compact() },
@@ -264,11 +263,8 @@ fun HomeScreen(
     val headphones by rememberHeadphonesConnected()
     val localTime = now.atZone(java.time.ZoneId.systemDefault())
     val homeContent = uiState.visibleHomeContent(headphones, localTime.hour * 60 + localTime.minute, localTime.dayOfWeek)
-    // Aurora V: the approved "Hoje" card always carries weather/agenda
-    // from the existing Grace sources, degrading gracefully when the
-    // calendar permission or a weather provider app is missing.
-    val event = nextVisibleEvent(uiState.events, now,
-        deprioritizeAllDay = uiState.settings.calendar.deprioritizeAllDay)
+    val event = if (uiState.settings.calendarAgenda) nextVisibleEvent(uiState.events, now,
+        deprioritizeAllDay = uiState.settings.calendar.deprioritizeAllDay) else null
     val entries = homeContent.items
     val categoryIcons = uiState.appCategories.associate { it.key to it.icon }
     val entriesByKey = entries.associateBy { it.key }
@@ -466,15 +462,13 @@ fun HomeScreen(
                     .padding(
                         // Narrower column with generous margins; the extra
                         // room on the right keeps the A–Z rail outside.
-                        // Approved reference: cards take ~62% of the width
-                        // in a left column, A–Z breathing on the right.
-                        start = if (widget?.widgetFullWidth == true) 0.dp else maxWidth * 0.07f,
-                        end = if (widget?.widgetFullWidth == true) 0.dp else maxWidth * 0.31f,
+                        start = if (widget?.widgetFullWidth == true) 0.dp else uiState.settings.listAppearance.horizontalPadding + 16.dp,
+                        end = if (widget?.widgetFullWidth == true) 0.dp else uiState.settings.listAppearance.horizontalPadding + 52.dp,
                     )
                     .then(
                         if (favoriteCard) Modifier.auroraCardSegment(favoriteFirst, favoriteLast).padding(
-                            top = if (favoriteFirst) 12.dp else 0.dp,
-                            bottom = if (favoriteLast) 12.dp else 0.dp,
+                            top = if (favoriteFirst) 14.dp else 2.dp,
+                            bottom = if (favoriteLast) 14.dp else 2.dp,
                         ) else Modifier,
                     )
                     .then(if (dragging) Modifier else Modifier.animateItem())
@@ -512,9 +506,6 @@ fun HomeScreen(
                                 }
                             })
                         grace == GraceWidget.ClockCalendar -> Column(
-                            // Without weather/agenda the right half would sit
-                            // empty; keep the left edge aligned with the
-                            // Favorites card but end the card sooner.
                             Modifier.fillMaxWidth().padding(bottom = 16.dp)
                                 .auroraCardSegment(first = true, last = true)
                                 .padding(top = 14.dp, bottom = 8.dp)
@@ -528,14 +519,14 @@ fun HomeScreen(
                             )
                             HomeClockHeader(now, event, onDateClick, onClockClick,
                             onCalendarClick = onCalendarClick, onCalendarLongClick = onCalendarLongClick,
-                            showBattery = false,
+                            showBattery = true,
                             clockStyle = uiState.settings.clockStyle.auroraCompact(),
-                            weather = uiState.weather.snapshot?.current.takeIf {
+                            weather = uiState.weather.snapshot?.current.takeIf { uiState.settings.weatherEnabled &&
                                 !uiState.isLoadingSettings && !uiState.settingsLoadFailed },
-                            weatherSnapshot = uiState.weather.snapshot.takeIf {
+                            weatherSnapshot = uiState.weather.snapshot.takeIf { uiState.settings.weatherEnabled &&
                                 !uiState.isLoadingSettings && !uiState.settingsLoadFailed },
                             showClock = true, showCalendar = true,
-                            agendaEvents = uiState.events,
+                            agendaEvents = if (uiState.settings.calendarAgenda) uiState.events else emptyList(),
                             tasks = uiState.tasks.tasks, showTasks = uiState.settings.calendar.tasksOrg.enabled,
                             taskPreferences = uiState.settings.calendar.tasksOrg,
                             taskDaysAhead = uiState.settings.calendar.daysAhead,
@@ -572,12 +563,12 @@ fun HomeScreen(
                                 if (!cancelled && !homeLayout.editingLocked) selectedWidget = entry.key
                             })
                         app != null -> AuroraCardContent {
-                        Column(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                             if (favoriteFirst) AuroraCardTitle(
                                 stringResource(R.string.settings_folder_favorites),
                                 Modifier.padding(
                                     start = LauncherLayout.ContentInset + 8.dp,
-                                    bottom = 4.dp,
+                                    bottom = 8.dp,
                                 ),
                             )
                             val categoryIcon = categoryIcons[homeContent.owners[entry.key]] ?: CategoryIcon.None
