@@ -72,6 +72,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -348,7 +351,17 @@ private fun AuroraHome() {
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val screenW = maxWidth
-        // Coluna estreita a esquerda, como na ilustracao aprovada.
+        val density = LocalDensity.current
+        // Simetria da ilustracao aprovada: a margem esquerda e IGUAL ao
+        // respiro entre a borda direita dos cards e o trilho A-Z. Os dois
+        // cards tem exatamente a mesma largura (cardWidth), bordas alinhadas.
+        val sideGap = 28.dp
+        val railZone = 44.dp // trilho (30dp) + respiro da borda direita (14dp)
+        val cardWidth = screenW - sideGap * 2 - railZone
+        var hojeTopY by remember { mutableStateOf(0) }
+        var favBottomY by remember { mutableStateOf(0) }
+        val columnCenterY = (hojeTopY + favBottomY) / 2
+        var railHeight by remember { mutableStateOf(0) }
         Column(
             Modifier
                 .graphicsLayer {
@@ -362,8 +375,8 @@ private fun AuroraHome() {
                     transformOrigin = TransformOrigin(0.5f, 0f)
                 }
                 .statusBarsPadding()
-                .padding(start = screenW * 0.07f, top = 56.dp)
-                .width(screenW * 0.62f)
+                .padding(start = sideGap, top = 64.dp)
+                .width(cardWidth)
                 .pointerInput(Unit) {
                     var total = 0f
                     detectVerticalDragGestures(
@@ -374,7 +387,9 @@ private fun AuroraHome() {
                 }
         ) {
             HojeCard(
-                modifier = Modifier.glassEntrance(0),
+                modifier = Modifier.width(cardWidth)
+                    .onGloballyPositioned { hojeTopY = it.positionInParent().y.toInt() }
+                    .glassEntrance(0),
                 now = now,
                 weather = weather,
                 event = event,
@@ -392,9 +407,13 @@ private fun AuroraHome() {
                     )
                 },
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             FavoritosCard(
-                modifier = Modifier.glassEntrance(90),
+                modifier = Modifier.width(cardWidth)
+                    .onGloballyPositioned {
+                        favBottomY = (it.positionInParent().y + it.size.height).toInt()
+                    }
+                    .glassEntrance(90),
                 favorites = favoriteApps,
                 onOpen = { launchApp(context, it) },
                 onLongPress = { menuApp = it },
@@ -404,7 +423,15 @@ private fun AuroraHome() {
         // Trilho da home some junto com ela; a gaveta tem o seu proprio.
         if (!drawerMounted) {
             AlphabetRail(
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
+                // Trilho centrado verticalmente na coluna de cards.
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 14.dp)
+                    .width(30.dp)
+                    .onSizeChanged { railHeight = it.height }
+                    .offset(y = with(density) {
+                        (columnCenterY - railHeight / 2).coerceAtLeast(0).toDp()
+                    }),
                 onLetter = { letter -> drawerLetter = letter; drawerOpen = true },
             )
         }
@@ -538,7 +565,7 @@ private fun CardSurface(modifier: Modifier = Modifier, content: @Composable () -
                     )
             )
         }
-        Box(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) { content() }
+        Box(Modifier.padding(horizontal = 20.dp, vertical = 15.dp)) { content() }
     }
 }
 
@@ -568,7 +595,7 @@ private fun HojeCard(
             Text(
                 time,
                 color = Ink,
-                fontSize = 40.sp,
+                fontSize = 36.sp,
                 fontWeight = FontWeight.Light,
                 modifier = Modifier
                     .glassSquash(clockPressed, squashY = 0.95f)
@@ -585,7 +612,7 @@ private fun HojeCard(
                     .clickable(interactionSource = dateInteraction, indication = null) { onTapDate() },
             )
             if (event != null) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 val whenText = SimpleDateFormat("HH:mm", ptBr).format(Date(event.begin))
                 Text(
                     "Próx.: ${event.title} · $whenText",
@@ -610,7 +637,7 @@ private fun FavoritosCard(
     CardSurface(modifier.fillMaxWidth()) {
         Column {
             Text("Favoritos", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             if (favorites.isEmpty()) {
                 Text(
                     "Deslize pra cima e segure um app pra favoritar.",
@@ -644,15 +671,15 @@ private fun AppRow(
                 onClick = { onOpen(app) },
                 onLongClick = { onLongPress(app) },
             )
-            .padding(vertical = 7.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (app.icon != null) {
-            Image(app.icon.asImageBitmap(), contentDescription = null, Modifier.size(26.dp))
+            Image(app.icon.asImageBitmap(), contentDescription = null, Modifier.size(22.dp))
         } else {
-            Box(Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)).background(Accent.copy(alpha = 0.25f)))
+            Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(Accent.copy(alpha = 0.25f)))
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
         Text(app.label, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
