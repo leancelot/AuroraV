@@ -1,3 +1,4 @@
+// Aurora V 0.6.2
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
