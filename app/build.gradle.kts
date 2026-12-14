@@ -5,6 +5,7 @@ plugins {
 android {
     namespace = "app.aurorav.next"
     compileSdk = 37
+    buildToolsVersion = "36.1.0"
     defaultConfig {
         applicationId = "app.aurorav.next"
         minSdk = 26
@@ -37,7 +38,6 @@ android {
         // CI existente roda assembleDebug: debug otimizado e assinado com a
         // chave fixa quando o segredo esta presente.
         debug {
-            optimization { enable = true }
             if (!System.getenv("AURORA_KEYSTORE_PATH").isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("aurora")
             }
@@ -49,7 +49,7 @@ android {
             }
         }
     }
-    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_11; targetCompatibility = JavaVersion.VERSION_11 }
     buildFeatures { compose = true }
 }
 dependencies {
