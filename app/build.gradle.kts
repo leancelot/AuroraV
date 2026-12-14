@@ -1,119 +1,68 @@
-// Aurora V 0.6.2
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.ksp)
-    alias(libs.plugins.androidx.room)
-    alias(libs.plugins.aboutlibraries)
 }
-
 android {
-    namespace = "com.galaxyrio.gracelauncher"
+    namespace = "app.aurorav.next"
     compileSdk = 37
-    buildToolsVersion = "36.1.0"
-
     defaultConfig {
-        applicationId = "app.aurorav.launcher"
-        minSdk = 28
+        applicationId = "app.aurorav.next"
+        minSdk = 26
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.6.2-aurora"
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 1
+        versionName = "0.1.0-novo"
     }
-
-    // Aurora V fixed signing: when the CI provides a keystore through the
-    // environment, every build carries the same signature and installs over
-    // the previous one, preserving favorites and settings. Without the
-    // variables (local builds, forks) the default debug signing is used.
-    val auroraKeystorePath = System.getenv("AURORA_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    // App novo isolado: fontes proprias, sem codigo do Grace.
+    sourceSets {
+        getByName("main") {
+            java.srcDirs("src-novo/java")
+            res.srcDirs("src-novo/res")
+            manifest.srcFile("src-novo/AndroidManifest.xml")
+        }
+        getByName("test") { java.srcDirs("src-novo/test") }
+    }
     signingConfigs {
-        if (auroraKeystorePath != null) {
-            create("aurora") {
-                storeFile = file(auroraKeystorePath)
+        create("aurora") {
+            val ksPath = System.getenv("AURORA_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank()) {
+                storeFile = file(ksPath)
                 storePassword = System.getenv("AURORA_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("AURORA_KEY_ALIAS") ?: "aurora"
                 keyPassword = System.getenv("AURORA_KEY_PASSWORD")
             }
         }
     }
-
     buildTypes {
+        // CI existente roda assembleDebug: debug otimizado e assinado com a
+        // chave fixa quando o segredo esta presente.
         debug {
-            if (auroraKeystorePath != null) signingConfig = signingConfigs.getByName("aurora")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules-novo.pro")
+            if (!System.getenv("AURORA_KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("aurora")
+            }
         }
         release {
-            optimization {
-                enable = true
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules-novo.pro")
+            if (!System.getenv("AURORA_KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("aurora")
             }
-            if (auroraKeystorePath != null) signingConfig = signingConfigs.getByName("aurora")
         }
     }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
-    buildFeatures {
-        compose = true
-    }
-    androidResources {
-        // Map bundled fonts directly; variable weights share the same native
-        // font buffer instead of inflating separate copies on the UI thread.
-        noCompress += "ttf"
-    }
-    dependenciesInfo {
-        // Disables dependency metadata when building APKs.
-        includeInApk = false
-        // Disables dependency metadata when building Android App Bundles.
-        includeInBundle = false
-    }
-    lint {
-        // Community translations can be incomplete; Android falls back to English.
-        // Keep reporting missing strings without blocking release builds.
-        warning += "MissingTranslation"
-    }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    buildFeatures { compose = true }
 }
-
-room {
-    schemaDirectory("$projectDir/schemas")
-}
-
 dependencies {
-    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.compose.animation)
-    implementation(libs.androidx.compose.foundation)
-    implementation(libs.androidx.compose.material3)
+    implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.lifecycle.viewmodel.ktx)
-    implementation(libs.androidx.navigation.compose)
-    implementation(libs.androidx.media3.session)
-    implementation(libs.androidx.room.runtime)
-    implementation(libs.material.kolor)
-    implementation(libs.aboutlibraries.core)
-    ksp(libs.androidx.room.compiler)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.material3)
     testImplementation(libs.junit)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(libs.androidx.junit)
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
-    debugImplementation(libs.androidx.compose.ui.tooling)
-}
-
-aboutLibraries {
-    offlineMode = true
-    collect {
-        includeTestVariants = false
-        fetchRemoteLicense = false
-        fetchRemoteFunding = false
-    }
-    export {
-        excludeFields.add("License.content")
-    }
 }
