@@ -34,6 +34,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -351,13 +352,15 @@ private fun AuroraHome() {
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val screenW = maxWidth
+        val screenH = maxHeight
         val density = LocalDensity.current
-        // Simetria da ilustracao aprovada: a margem esquerda e IGUAL ao
-        // respiro entre a borda direita dos cards e o trilho A-Z. Os dois
-        // cards tem exatamente a mesma largura (cardWidth), bordas alinhadas.
-        val sideGap = 28.dp
-        val railZone = 44.dp // trilho (30dp) + respiro da borda direita (14dp)
-        val cardWidth = screenW - sideGap * 2 - railZone
+        // 0.2.3: cards GRANDES de verdade (pedido do Leandro apos a 0.2.2,
+        // em que ocupavam so o terco superior). Largura ~87% da tela com
+        // margem esquerda de 16dp e o trilho A-Z discreto encostado na
+        // borda direita; coluna com 80% da altura da tela. Os dois cards
+        // tem exatamente a mesma largura (cardWidth), bordas alinhadas.
+        val sideGap = 16.dp
+        val cardWidth = screenW * 0.87f
         var hojeTopY by remember { mutableStateOf(0) }
         var favBottomY by remember { mutableStateOf(0) }
         val columnCenterY = (hojeTopY + favBottomY) / 2
@@ -375,8 +378,9 @@ private fun AuroraHome() {
                     transformOrigin = TransformOrigin(0.5f, 0f)
                 }
                 .statusBarsPadding()
-                .padding(start = sideGap, top = 64.dp)
+                .padding(start = sideGap, top = 18.dp)
                 .width(cardWidth)
+                .height(screenH * 0.80f)
                 .pointerInput(Unit) {
                     var total = 0f
                     detectVerticalDragGestures(
@@ -388,6 +392,7 @@ private fun AuroraHome() {
         ) {
             HojeCard(
                 modifier = Modifier.width(cardWidth)
+                    .height(screenH * 0.24f)
                     .onGloballyPositioned { hojeTopY = it.positionInParent().y.toInt() }
                     .glassEntrance(0),
                 now = now,
@@ -407,9 +412,10 @@ private fun AuroraHome() {
                     )
                 },
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
             FavoritosCard(
                 modifier = Modifier.width(cardWidth)
+                    .weight(1f)
                     .onGloballyPositioned {
                         favBottomY = (it.positionInParent().y + it.size.height).toInt()
                     }
@@ -426,8 +432,8 @@ private fun AuroraHome() {
                 // Trilho centrado verticalmente na coluna de cards.
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(end = 14.dp)
-                    .width(30.dp)
+                    .padding(end = 6.dp)
+                    .width(26.dp)
                     .onSizeChanged { railHeight = it.height }
                     .offset(y = with(density) {
                         (columnCenterY - railHeight / 2).coerceAtLeast(0).toDp()
@@ -528,8 +534,12 @@ private fun AuroraHome() {
 }
 
 @Composable
-private fun CardSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(28.dp)
+private fun CardSurface(
+    modifier: Modifier = Modifier,
+    fillContent: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(32.dp)
     Box(
         modifier
             .shadow(14.dp, shape, clip = false)
@@ -565,7 +575,10 @@ private fun CardSurface(modifier: Modifier = Modifier, content: @Composable () -
                     )
             )
         }
-        Box(Modifier.padding(horizontal = 20.dp, vertical = 15.dp)) { content() }
+        Box(
+            (if (fillContent) Modifier.fillMaxSize() else Modifier)
+                .padding(horizontal = 24.dp, vertical = 20.dp)
+        ) { content() }
     }
 }
 
@@ -581,46 +594,52 @@ private fun HojeCard(
     val ptBr = Locale("pt", "BR")
     val time = SimpleDateFormat("HH:mm", ptBr).format(now)
     val date = SimpleDateFormat("EEE, d 'de' MMM", ptBr).format(now)
-    CardSurface(modifier.fillMaxWidth()) {
-        Column {
+    CardSurface(modifier.fillMaxWidth(), fillContent = true) {
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Text("Hoje", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("Hoje", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
                 if (weather != null) {
-                    Text(weather, color = InkSoft, fontSize = 12.sp)
+                    Text(weather, color = InkSoft, fontSize = 14.sp)
                 }
             }
-            val clockInteraction = remember { MutableInteractionSource() }
-            val clockPressed by clockInteraction.collectIsPressedAsState()
-            Text(
-                time,
-                color = Ink,
-                fontSize = 36.sp,
-                fontWeight = FontWeight.Light,
-                modifier = Modifier
-                    .glassSquash(clockPressed, squashY = 0.95f)
-                    .clickable(interactionSource = clockInteraction, indication = null) { onTapClock() },
-            )
-            val dateInteraction = remember { MutableInteractionSource() }
-            val datePressed by dateInteraction.collectIsPressedAsState()
-            Text(
-                date,
-                color = InkSoft,
-                fontSize = 13.sp,
-                modifier = Modifier
-                    .glassSquash(datePressed, squashY = 0.92f)
-                    .clickable(interactionSource = dateInteraction, indication = null) { onTapDate() },
-            )
+            Column {
+                val clockInteraction = remember { MutableInteractionSource() }
+                val clockPressed by clockInteraction.collectIsPressedAsState()
+                Text(
+                    time,
+                    color = Ink,
+                    fontSize = 48.sp,
+                    fontWeight = FontWeight.Light,
+                    modifier = Modifier
+                        .glassSquash(clockPressed, squashY = 0.95f)
+                        .clickable(interactionSource = clockInteraction, indication = null) { onTapClock() },
+                )
+                val dateInteraction = remember { MutableInteractionSource() }
+                val datePressed by dateInteraction.collectIsPressedAsState()
+                Text(
+                    date,
+                    color = InkSoft,
+                    fontSize = 15.sp,
+                    modifier = Modifier
+                        .glassSquash(datePressed, squashY = 0.92f)
+                        .clickable(interactionSource = dateInteraction, indication = null) { onTapDate() },
+                )
+            }
             if (event != null) {
-                Spacer(Modifier.height(6.dp))
                 val whenText = SimpleDateFormat("HH:mm", ptBr).format(Date(event.begin))
                 Text(
                     "Próx.: ${event.title} · $whenText",
                     color = InkSoft,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            } else {
+                Spacer(Modifier.height(18.dp))
             }
         }
     }
@@ -634,18 +653,27 @@ private fun FavoritosCard(
     onOpen: (AppEntry) -> Unit,
     onLongPress: (AppEntry) -> Unit,
 ) {
-    CardSurface(modifier.fillMaxWidth()) {
-        Column {
-            Text("Favoritos", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
+    CardSurface(modifier.fillMaxWidth(), fillContent = true) {
+        Column(Modifier.fillMaxSize()) {
+            Text("Favoritos", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             if (favorites.isEmpty()) {
-                Text(
-                    "Deslize pra cima e segure um app pra favoritar.",
-                    color = InkSoft, fontSize = 13.sp,
-                )
-            }
-            favorites.forEach { app ->
-                AppRow(app, onOpen, onLongPress)
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "Deslize pra cima e segure um app pra favoritar.",
+                        color = InkSoft, fontSize = 15.sp,
+                    )
+                }
+            } else {
+                // Linhas distribuidas pela altura toda do card grande,
+                // em vez de apertadas no topo.
+                Column(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    favorites.forEach { app ->
+                        AppRow(app, onOpen, onLongPress)
+                    }
+                }
             }
         }
     }
@@ -671,16 +699,16 @@ private fun AppRow(
                 onClick = { onOpen(app) },
                 onLongClick = { onLongPress(app) },
             )
-            .padding(vertical = 6.dp),
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (app.icon != null) {
-            Image(app.icon.asImageBitmap(), contentDescription = null, Modifier.size(22.dp))
+            Image(app.icon.asImageBitmap(), contentDescription = null, Modifier.size(29.dp))
         } else {
-            Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(Accent.copy(alpha = 0.25f)))
+            Box(Modifier.size(29.dp).clip(RoundedCornerShape(8.dp)).background(Accent.copy(alpha = 0.25f)))
         }
-        Spacer(Modifier.width(12.dp))
-        Text(app.label, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(16.dp))
+        Text(app.label, color = Ink, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
