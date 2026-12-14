@@ -392,6 +392,9 @@ fun HomeScreen(
                 if (latestEnabled && latestGestures.doubleTap.active) latestOnGesture(GraceButtonGesture.DoubleTap, windowOffset + position)
             }
         }) {
+        // Captured here: inside the LazyColumn item scope the
+        // BoxWithConstraints receiver (and its maxWidth) is not visible.
+        val columnWidth = maxWidth
         val availableHeight = (maxHeight - bottomInset).coerceAtLeast(0.dp)
         val maximumTop = (availableHeight - 56.dp).coerceAtLeast(minimumTop)
         val resolvedTop = (topSpace + topOffset.dp).coerceIn(minimumTop, maximumTop)
@@ -485,8 +488,8 @@ fun HomeScreen(
                         // room on the right keeps the A–Z rail outside.
                         // Approved reference: cards take ~62% of the width
                         // in a left column, A–Z breathing on the right.
-                        start = if (widget?.widgetFullWidth == true) 0.dp else maxWidth * 0.07f,
-                        end = if (widget?.widgetFullWidth == true) 0.dp else maxWidth * 0.31f,
+                        start = if (widget?.widgetFullWidth == true) 0.dp else columnWidth * 0.07f,
+                        end = if (widget?.widgetFullWidth == true) 0.dp else columnWidth * 0.31f,
                     )
                     .then(
                         if (favoriteCard) Modifier.auroraCardSegment(favoriteFirst, favoriteLast).padding(
