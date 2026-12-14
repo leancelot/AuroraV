@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -350,11 +352,12 @@ private fun AuroraHome() {
         Column(
             Modifier
                 .graphicsLayer {
-                    // A home comprime e recua enquanto a gaveta estica por cima.
+                    // A home comprime, recua e SOME de verdade enquanto a
+                    // gaveta estica por cima (sem fantasma atras da lista).
                     val v = drawerProgress.value
                     scaleX = 1f - 0.02f * v
                     scaleY = 1f - 0.045f * v
-                    alpha = 1f - 0.35f * v
+                    alpha = (1f - v * 1.6f).coerceIn(0f, 1f)
                     translationY = -26f * v
                     transformOrigin = TransformOrigin(0.5f, 0f)
                 }
@@ -398,12 +401,27 @@ private fun AuroraHome() {
             )
         }
 
-        AlphabetRail(
-            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
-            onLetter = { letter -> drawerLetter = letter; drawerOpen = true },
-        )
+        // Trilho da home some junto com ela; a gaveta tem o seu proprio.
+        if (!drawerMounted) {
+            AlphabetRail(
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
+                onLetter = { letter -> drawerLetter = letter; drawerOpen = true },
+            )
+        }
 
         if (drawerMounted) {
+            // Veu opaco atras da gaveta: cobre a foto e a home por completo,
+            // pra nenhum texto vazar atras da lista durante/depois da animacao.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = (drawerProgress.value * 1.8f).coerceIn(0f, 1f) }
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFF141826), Color(0xFF0D1019), Color(0xFF0A0C13))
+                        )
+                    )
+            )
             Box(
                 Modifier
                     .fillMaxSize()
@@ -737,12 +755,24 @@ private fun Drawer(
     }
     LaunchedEffect(Unit) { try { focus.requestFocus() } catch (_: Exception) { } }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xE610131F))) {
+    // Fundo proprio, opaco e legivel (vidro fosco escuro): a gaveta cobre a
+    // tela inteira, sem foto nem home vazando atras da lista.
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF161B2B), Color(0xFF10131F), Color(0xFF0B0E16))
+                )
+            )
+    ) {
         val screenW = maxWidth
         Column(
             Modifier
                 .statusBarsPadding()
-                .padding(start = screenW * 0.07f, end = screenW * 0.16f, top = 40.dp)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(start = screenW * 0.07f, end = screenW * 0.16f, top = 28.dp)
                 .fillMaxHeight()
         ) {
             OutlinedTextField(
@@ -760,6 +790,8 @@ private fun Drawer(
                     unfocusedBorderColor = Color.White.copy(alpha = 0.28f),
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
+                    focusedContainerColor = Color.White.copy(alpha = 0.10f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.07f),
                     cursorColor = Accent,
                 ),
                 modifier = Modifier
