@@ -19,7 +19,8 @@ android {
             res.srcDirs("src-novo/res")
             manifest.srcFile("src-novo/AndroidManifest.xml")
         }
-        getByName("test") { java.srcDirs("src-novo/test") }
+        getByName("test") { java.setSrcDirs(listOf("src-novo/test")) }
+        getByName("androidTest") { java.setSrcDirs(emptyList<java.io.File>()) }
     }
     signingConfigs {
         create("aurora") {
