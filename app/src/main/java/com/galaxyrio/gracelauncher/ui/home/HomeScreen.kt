@@ -79,6 +79,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -125,6 +130,7 @@ import com.galaxyrio.gracelauncher.ui.components.stableStatusBarInset
 import com.galaxyrio.gracelauncher.ui.components.desktopBottomInset
 import com.galaxyrio.gracelauncher.ui.components.eventRemainingText
 import com.galaxyrio.gracelauncher.ui.theme.LocalLauncherAppearance
+import com.galaxyrio.gracelauncher.ui.theme.LocalWallpaperFontColor
 import com.galaxyrio.gracelauncher.ui.theme.rememberBatteryState
 import com.galaxyrio.gracelauncher.ui.theme.resolvedFontColor
 import com.galaxyrio.gracelauncher.ui.weather.HomeWeather
@@ -140,21 +146,55 @@ import kotlin.math.roundToInt
  * enabled) and a taller Favorites card — in a column kept away from the
  * screen edges, with the A–Z rail outside the cards on the right.
  */
-@Composable
-private fun Modifier.auroraCard(shape: RoundedCornerShape): Modifier {
-    // Frosted glass that always contrasts with the wallpaper text color:
-    // pale card under dark text, smoked card under light text.
-    val darkText = LocalLauncherAppearance.current.darkText
-    val surface = if (darkText) Color.White.copy(alpha = 0.88f) else Color.Black.copy(alpha = 0.32f)
-    return this
-        .background(surface, shape)
-        .border(
-            1.dp,
-            Brush.verticalGradient(
-                listOf(Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.08f)),
-            ),
-            shape,
+// Aurora V approved cards are warm-white and near-opaque with dark text,
+// whatever the wallpaper photo behind them (0.6.1 correction: the smoked
+// variant over a photo wallpaper did not match the approved reference).
+private val AuroraCardSurface = Color(0xFFFFFBF5).copy(alpha = 0.94f)
+private val AuroraCardText = Color(0xFF202025)
+private val AuroraCardBorder = Color(0xFF202025).copy(alpha = 0.10f)
+
+/**
+ * One segment of a shared card. Contiguous favorite rows stack into a
+ * single card: the border is drawn as one rounded rect extending past
+ * the segment edges that continue into the next row, so no divider
+ * lines appear between rows.
+ */
+private fun Modifier.auroraCardSegment(first: Boolean, last: Boolean): Modifier {
+    val shape = RoundedCornerShape(
+        topStart = if (first) 28.dp else 0.dp,
+        topEnd = if (first) 28.dp else 0.dp,
+        bottomStart = if (last) 28.dp else 0.dp,
+        bottomEnd = if (last) 28.dp else 0.dp,
+    )
+    return this.background(AuroraCardSurface, shape).drawBehind {
+        val radius = 28.dp.toPx()
+        val extend = radius + 2.dp.toPx()
+        val top = if (first) 0f else -extend
+        val bottom = if (last) size.height else size.height + extend
+        drawRoundRect(
+            color = AuroraCardBorder,
+            topLeft = Offset(0.5.dp.toPx(), top + 0.5.dp.toPx()),
+            size = Size(size.width - 1.dp.toPx(), bottom - top - 1.dp.toPx()),
+            cornerRadius = CornerRadius(radius, radius),
+            style = Stroke(width = 1.dp.toPx()),
         )
+    }
+}
+
+/** Dark text and small icons inside the light cards, over any wallpaper. */
+@Composable
+private fun AuroraCardContent(content: @Composable () -> Unit) {
+    val appearance = LocalLauncherAppearance.current
+    CompositionLocalProvider(
+        LocalLauncherAppearance provides appearance.copy(
+            darkText = true,
+            textColor = AuroraCardText,
+            textShadow = Shadow.None,
+            iconSize = minOf(appearance.iconSize, 62),
+        ),
+        LocalWallpaperFontColor provides AuroraCardText,
+        LocalContentColor provides AuroraCardText,
+    ) { content() }
 }
 
 @Composable
@@ -174,6 +214,9 @@ private fun ClockStyle.auroraCompact(): ClockStyle {
     fun com.galaxyrio.gracelauncher.data.ClockFaceStyle.compact() =
         copy(size = minOf(size, 42), showColon = true)
     return copy(
+        // The approved "Hoje" card always shows the small clock and the
+        // pt-BR date line, even if the saved style hid them.
+        visibility = visibility.copy(showClock = true, showWeekday = true, showDate = true),
         singleLine = singleLine.compact(),
         twoLines = twoLines.compact(),
         presets = presets.mapValues { it.value.compact() },
@@ -417,18 +460,13 @@ fun HomeScreen(
                     // Aurora V column: generous side margins, plus room on
                     // the right so the A–Z rail sits outside the cards.
                     .padding(
-                        start = if (widget?.widgetFullWidth == true) 0.dp else uiState.settings.listAppearance.horizontalPadding,
-                        end = if (widget?.widgetFullWidth == true) 0.dp else uiState.settings.listAppearance.horizontalPadding + 24.dp,
+                        // Narrower column with generous margins; the extra
+                        // room on the right keeps the A–Z rail outside.
+                        start = if (widget?.widgetFullWidth == true) 0.dp else uiState.settings.listAppearance.horizontalPadding + 16.dp,
+                        end = if (widget?.widgetFullWidth == true) 0.dp else uiState.settings.listAppearance.horizontalPadding + 52.dp,
                     )
                     .then(
-                        if (favoriteCard) Modifier.auroraCard(
-                            RoundedCornerShape(
-                                topStart = if (favoriteFirst) 28.dp else 0.dp,
-                                topEnd = if (favoriteFirst) 28.dp else 0.dp,
-                                bottomStart = if (favoriteLast) 28.dp else 0.dp,
-                                bottomEnd = if (favoriteLast) 28.dp else 0.dp,
-                            ),
-                        ).padding(
+                        if (favoriteCard) Modifier.auroraCardSegment(favoriteFirst, favoriteLast).padding(
                             top = if (favoriteFirst) 14.dp else 2.dp,
                             bottom = if (favoriteLast) 14.dp else 2.dp,
                         ) else Modifier,
@@ -469,10 +507,12 @@ fun HomeScreen(
                             })
                         grace == GraceWidget.ClockCalendar -> Column(
                             Modifier.fillMaxWidth().padding(bottom = 16.dp)
-                                .auroraCard(RoundedCornerShape(28.dp))
+                                .auroraCardSegment(first = true, last = true)
                                 .padding(top = 14.dp, bottom = 8.dp)
                                 .testTag("aurora_today_card"),
                         ) {
+                          AuroraCardContent {
+                            Column {
                             AuroraCardTitle(
                                 stringResource(R.string.usage_day),
                                 Modifier.padding(horizontal = LauncherLayout.ContentInset + 8.dp),
@@ -485,7 +525,7 @@ fun HomeScreen(
                                 !uiState.isLoadingSettings && !uiState.settingsLoadFailed },
                             weatherSnapshot = uiState.weather.snapshot.takeIf { uiState.settings.weatherEnabled &&
                                 !uiState.isLoadingSettings && !uiState.settingsLoadFailed },
-                            showClock = uiState.settings.clockEnabled, showCalendar = uiState.settings.calendarAgenda,
+                            showClock = true, showCalendar = true,
                             agendaEvents = if (uiState.settings.calendarAgenda) uiState.events else emptyList(),
                             tasks = uiState.tasks.tasks, showTasks = uiState.settings.calendar.tasksOrg.enabled,
                             taskPreferences = uiState.settings.calendar.tasksOrg,
@@ -495,6 +535,8 @@ fun HomeScreen(
                             deprioritizeAllDay = uiState.settings.calendar.deprioritizeAllDay,
                             interactive = inputEnabled, onLongClick = {}, onWeatherClick = onWeatherClick,
                             clockActive = inputEnabled)
+                            }
+                          }
                         }
                         // Keep the slot while empty so its height springs to zero instead of
                         // disappearing in one measure pass. Following rows flow into the gap.
@@ -520,7 +562,8 @@ fun HomeScreen(
                                 reorder.finish(cancelled)
                                 if (!cancelled && !homeLayout.editingLocked) selectedWidget = entry.key
                             })
-                        app != null -> Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        app != null -> AuroraCardContent {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                             if (favoriteFirst) AuroraCardTitle(
                                 stringResource(R.string.settings_folder_favorites),
                                 Modifier.padding(
@@ -553,6 +596,7 @@ fun HomeScreen(
                                 notifications = uiState.notificationsFor(app, expanded = false),
                                 showLabel = uiState.settings.listAppearance.showNames(favorites = true),
                                 categoryIcon = categoryIcon)
+                        }
                         }
                     }
                 }
