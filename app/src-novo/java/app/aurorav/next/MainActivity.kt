@@ -82,6 +82,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -157,7 +159,7 @@ private fun Modifier.glassEntrance(delayMs: Int = 0): Modifier {
         val v = p.value
         alpha = v.coerceIn(0f, 1f)
         scaleX = 0.97f + 0.03f * v
-        scaleY = 0.90f + 0.10f * v
+        scaleY = 0.82f + 0.18f * v
         translationY = (1f - v) * 36f
         transformOrigin = TransformOrigin(0.5f, 0f)
     }
@@ -354,13 +356,13 @@ private fun AuroraHome() {
         val screenW = maxWidth
         val screenH = maxHeight
         val density = LocalDensity.current
-        // 0.2.3: cards GRANDES de verdade (pedido do Leandro apos a 0.2.2,
-        // em que ocupavam so o terco superior). Largura ~87% da tela com
-        // margem esquerda de 16dp e o trilho A-Z discreto encostado na
-        // borda direita; coluna com 80% da altura da tela. Os dois cards
-        // tem exatamente a mesma largura (cardWidth), bordas alinhadas.
-        val sideGap = 16.dp
-        val cardWidth = screenW * 0.87f
+        // 0.3.0: proporcoes medidas da ilustracao aprovada
+        // (aurora-v-layout-aprovado-cards-ajustados): cards com ~78% da
+        // largura, margem esquerda ~7%, Hoje ~28% da altura, vao ~2%,
+        // Favoritos ~48%, margem inferior ~8%. Trilho A-Z a direita
+        // dentro de pilula clara translucida encostada na borda.
+        val sideGap = screenW * 0.07f
+        val cardWidth = screenW * 0.78f
         var hojeTopY by remember { mutableStateOf(0) }
         var favBottomY by remember { mutableStateOf(0) }
         val columnCenterY = (hojeTopY + favBottomY) / 2
@@ -378,9 +380,9 @@ private fun AuroraHome() {
                     transformOrigin = TransformOrigin(0.5f, 0f)
                 }
                 .statusBarsPadding()
-                .padding(start = sideGap, top = 18.dp)
+                .padding(start = sideGap, top = screenH * 0.02f)
                 .width(cardWidth)
-                .height(screenH * 0.80f)
+                .height(screenH * 0.78f)
                 .pointerInput(Unit) {
                     var total = 0f
                     detectVerticalDragGestures(
@@ -392,7 +394,7 @@ private fun AuroraHome() {
         ) {
             HojeCard(
                 modifier = Modifier.width(cardWidth)
-                    .height(screenH * 0.24f)
+                    .height(screenH * 0.28f)
                     .onGloballyPositioned { hojeTopY = it.positionInParent().y.toInt() }
                     .glassEntrance(0),
                 now = now,
@@ -412,7 +414,7 @@ private fun AuroraHome() {
                     )
                 },
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(screenH * 0.02f))
             FavoritosCard(
                 modifier = Modifier.width(cardWidth)
                     .weight(1f)
@@ -429,11 +431,14 @@ private fun AuroraHome() {
         // Trilho da home some junto com ela; a gaveta tem o seu proprio.
         if (!drawerMounted) {
             AlphabetRail(
-                // Trilho centrado verticalmente na coluna de cards.
+                pill = true,
+                // Pilula clara translucida encostada na borda direita,
+                // centrada verticalmente na coluna de cards.
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(end = 6.dp)
-                    .width(26.dp)
+                    .padding(end = 4.dp)
+                    .width(28.dp)
+                    .height(screenH * 0.56f)
                     .onSizeChanged { railHeight = it.height }
                     .offset(y = with(density) {
                         (columnCenterY - railHeight / 2).coerceAtLeast(0).toDp()
@@ -539,7 +544,7 @@ private fun CardSurface(
     fillContent: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(32.dp)
+    val shape = RoundedCornerShape(28.dp)
     Box(
         modifier
             .shadow(14.dp, shape, clip = false)
@@ -577,7 +582,7 @@ private fun CardSurface(
         }
         Box(
             (if (fillContent) Modifier.fillMaxSize() else Modifier)
-                .padding(horizontal = 24.dp, vertical = 20.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
         ) { content() }
     }
 }
@@ -593,53 +598,73 @@ private fun HojeCard(
 ) {
     val ptBr = Locale("pt", "BR")
     val time = SimpleDateFormat("HH:mm", ptBr).format(now)
-    val date = SimpleDateFormat("EEE, d 'de' MMM", ptBr).format(now)
+    // Data por extenso e centralizada, como na ilustracao:
+    // "Terca-feira, 26 de agosto".
+    val date = SimpleDateFormat("EEEE, d 'de' MMMM", ptBr).format(now)
+        .replaceFirstChar { it.uppercase(ptBr) }
+    // Clima "12\u00b0 \u00b7 nevoa" -> temperatura + condicao pequena.
+    val temp = weather?.substringBefore(" \u00b7")?.trim()
+    val condition = weather?.substringAfter(" \u00b7", "")?.trim()?.ifBlank { null }
     CardSurface(modifier.fillMaxWidth(), fillContent = true) {
-        Column(
-            Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
+        Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Text("Hoje", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
-                if (weather != null) {
-                    Text(weather, color = InkSoft, fontSize = 14.sp)
+                if (temp != null) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("\u2601 $temp", color = Ink, fontSize = 15.sp)
+                        if (condition != null) {
+                            Text(condition, color = InkSoft, fontSize = 10.sp)
+                        }
+                    }
                 }
             }
-            Column {
-                val clockInteraction = remember { MutableInteractionSource() }
-                val clockPressed by clockInteraction.collectIsPressedAsState()
-                Text(
-                    time,
-                    color = Ink,
-                    fontSize = 48.sp,
-                    fontWeight = FontWeight.Light,
-                    modifier = Modifier
-                        .glassSquash(clockPressed, squashY = 0.95f)
-                        .clickable(interactionSource = clockInteraction, indication = null) { onTapClock() },
-                )
-                val dateInteraction = remember { MutableInteractionSource() }
-                val datePressed by dateInteraction.collectIsPressedAsState()
-                Text(
-                    date,
-                    color = InkSoft,
-                    fontSize = 15.sp,
-                    modifier = Modifier
-                        .glassSquash(datePressed, squashY = 0.92f)
-                        .clickable(interactionSource = dateInteraction, indication = null) { onTapDate() },
-                )
-            }
+            Spacer(Modifier.weight(1f))
+            // Relogio digital grande CENTRALIZADO, data fina embaixo.
+            val clockInteraction = remember { MutableInteractionSource() }
+            val clockPressed by clockInteraction.collectIsPressedAsState()
+            Text(
+                time,
+                color = Ink,
+                fontSize = 52.sp,
+                fontWeight = FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassSquash(clockPressed, squashY = 0.95f)
+                    .clickable(interactionSource = clockInteraction, indication = null) { onTapClock() },
+            )
+            val dateInteraction = remember { MutableInteractionSource() }
+            val datePressed by dateInteraction.collectIsPressedAsState()
+            Text(
+                date,
+                color = InkSoft,
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassSquash(datePressed, squashY = 0.92f)
+                    .clickable(interactionSource = dateInteraction, indication = null) { onTapDate() },
+            )
+            Spacer(Modifier.weight(1f))
+            // Divisoria fina e proximo compromisso a esquerda na base,
+            // mantendo a altura/proporcao mesmo sem dado (sem dado falso).
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.14f)))
+            Spacer(Modifier.height(8.dp))
             if (event != null) {
                 val whenText = SimpleDateFormat("HH:mm", ptBr).format(Date(event.begin))
                 Text(
-                    "Próx.: ${event.title} · $whenText",
-                    color = InkSoft,
-                    fontSize = 13.sp,
-                    maxLines = 1,
+                    "Pr\u00f3x.: ${event.title}",
+                    color = Ink, fontSize = 13.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Text(whenText, color = InkSoft, fontSize = 12.sp)
             } else {
-                Spacer(Modifier.height(18.dp))
+                Text(
+                    "Pr\u00f3x.: toque na data",
+                    color = InkSoft, fontSize = 13.sp, maxLines = 1,
+                )
+                Text("pra ver compromissos e clima", color = InkSoft, fontSize = 12.sp)
             }
         }
     }
@@ -655,7 +680,7 @@ private fun FavoritosCard(
 ) {
     CardSurface(modifier.fillMaxWidth(), fillContent = true) {
         Column(Modifier.fillMaxSize()) {
-            Text("Favoritos", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text("Favoritos", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             if (favorites.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text(
@@ -699,21 +724,28 @@ private fun AppRow(
                 onClick = { onOpen(app) },
                 onLongClick = { onLongPress(app) },
             )
-            .padding(vertical = 10.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (app.icon != null) {
-            Image(app.icon.asImageBitmap(), contentDescription = null, Modifier.size(29.dp))
+            // Icone pequeno monocromatico (tinta escura), como o icone de
+            // linha da ilustracao; sem liquid glass nos icones.
+            Image(
+                app.icon.asImageBitmap(),
+                contentDescription = null,
+                Modifier.size(22.dp),
+                colorFilter = ColorFilter.tint(Ink.copy(alpha = 0.82f)),
+            )
         } else {
-            Box(Modifier.size(29.dp).clip(RoundedCornerShape(8.dp)).background(Accent.copy(alpha = 0.25f)))
+            Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(Ink.copy(alpha = 0.18f)))
         }
-        Spacer(Modifier.width(16.dp))
-        Text(app.label, color = Ink, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(14.dp))
+        Text(app.label, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun AlphabetRail(modifier: Modifier = Modifier, onLetter: (String) -> Unit) {
+private fun AlphabetRail(modifier: Modifier = Modifier, pill: Boolean = false, onLetter: (String) -> Unit) {
     val letters = remember { ('A'..'Z').map { it.toString() } + "#" }
     var activeIndex by remember { mutableStateOf(-1) }
     val haptics = LocalHapticFeedback.current
@@ -727,7 +759,16 @@ private fun AlphabetRail(modifier: Modifier = Modifier, onLetter: (String) -> Un
         }
     }
     Column(
-        modifier.pointerInput(letters) {
+        modifier
+            .then(
+                if (pill) Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.White.copy(alpha = 0.55f))
+                    .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                    .padding(vertical = 8.dp)
+                else Modifier
+            )
+            .pointerInput(letters) {
             detectDragGestures(
                 onDragStart = { offset ->
                     pick((offset.y / size.height * letters.size).toInt().coerceIn(0, letters.lastIndex))
@@ -740,6 +781,7 @@ private fun AlphabetRail(modifier: Modifier = Modifier, onLetter: (String) -> Un
             )
         },
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = if (pill) Arrangement.SpaceEvenly else Arrangement.Top,
     ) {
         letters.forEachIndexed { index, letter ->
             val dist = if (activeIndex < 0) 99 else kotlin.math.abs(index - activeIndex)
@@ -749,7 +791,7 @@ private fun AlphabetRail(modifier: Modifier = Modifier, onLetter: (String) -> Un
             val isActive = dist == 0
             Text(
                 letter,
-                color = Color.White.copy(alpha = if (isActive) 1f else 0.75f),
+                color = if (pill) Ink.copy(alpha = if (isActive) 1f else 0.72f) else Color.White.copy(alpha = if (isActive) 1f else 0.75f),
                 fontSize = 11.sp,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier
@@ -757,8 +799,8 @@ private fun AlphabetRail(modifier: Modifier = Modifier, onLetter: (String) -> Un
                     .clip(RoundedCornerShape(10.dp))
                     .then(
                         if (isActive) Modifier
-                            .background(Color.White.copy(alpha = 0.22f))
-                            .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                            .background(if (pill) Ink.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.22f))
+                            .border(1.dp, if (pill) Ink.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                         else Modifier
                     )
                     .clickable { pick(index); activeIndex = -1 }
