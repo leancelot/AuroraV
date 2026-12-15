@@ -8,16 +8,19 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.app.ActivityManager
+import android.app.WallpaperManager
 import android.location.LocationManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.CalendarContract
 import android.provider.Settings
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -48,7 +51,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -96,6 +101,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -127,9 +135,8 @@ data class AppEntry(val label: String, val norm: String, val pkg: String, val cl
     val key: String get() = "$pkg/$cls"
 }
 
-// Vidro claro translucido (0.3.1): a foto aparece desfocada atras dos
-// cards; a opacidade sobe no fallback sem blur pra manter o texto legivel.
-private val CardColor = Color(0x85FBF7F0)
+// Veu do vidro (0.3.2): o wallpaper desfocado vai clipado dentro do
+// card (GlassBackdrop); sem ele, o fallback claro mantem o texto legivel.
 private val Ink = Color(0xFF1D1B16)
 private val InkSoft = Color(0xFF5A554B)
 private val Accent = Color(0xFFB7791F)
@@ -140,20 +147,20 @@ private val Accent = Color(0xFFB7791F)
  * recompor a arvore a cada quadro. Em aparelho fraco/economia de bateria,
  * [reduced] troca as molas por movimento seco, sem overshoot nem brilho.
  */
-private object AuroraPerf { var reduced = false; var backdropBlur = false }
+private object AuroraPerf { var reduced = false }
 
 private fun glassSpring(): AnimationSpec<Float> =
     if (AuroraPerf.reduced) spring(dampingRatio = 1f, stiffness = 520f)
-    else spring(dampingRatio = 0.55f, stiffness = 340f)
+    else spring(dampingRatio = 0.88f, stiffness = 380f)
 
 private fun pressSpring(): AnimationSpec<Float> =
     if (AuroraPerf.reduced) spring(dampingRatio = 1f, stiffness = 900f)
-    else spring(dampingRatio = 0.52f, stiffness = 720f)
+    else spring(dampingRatio = 0.90f, stiffness = 650f)
 
 /** Comprime ao pressionar e volta esticando um pouco, como vidro flexivel. */
 @Composable
-private fun Modifier.glassSquash(pressed: Boolean, squashY: Float = 0.93f): Modifier {
-    val sx = animateFloatAsState(if (pressed) 0.975f else 1f, pressSpring(), label = "glassSx")
+private fun Modifier.glassSquash(pressed: Boolean, squashY: Float = 0.975f): Modifier {
+    val sx = animateFloatAsState(if (pressed) 0.99f else 1f, pressSpring(), label = "glassSx")
     val sy = animateFloatAsState(if (pressed) squashY else 1f, pressSpring(), label = "glassSy")
     return graphicsLayer { scaleX = sx.value; scaleY = sy.value }
 }
@@ -169,9 +176,9 @@ private fun Modifier.glassEntrance(delayMs: Int = 0): Modifier {
     return graphicsLayer {
         val v = p.value
         alpha = v.coerceIn(0f, 1f)
-        scaleX = 0.97f + 0.03f * v
-        scaleY = 0.76f + 0.24f * v
-        translationY = (1f - v) * 36f
+        scaleX = 0.99f + 0.01f * v
+        scaleY = 0.93f + 0.07f * v
+        translationY = (1f - v) * 14f
         transformOrigin = TransformOrigin(0.5f, 0f)
     }
 }
@@ -232,8 +239,8 @@ private fun Modifier.glassStretchDrag(
                     if (dragging) {
                         // Consome pra nao disparar clique do filho ao soltar.
                         change.consume()
-                        val ox = (totalX * 0.38f).coerceIn(-95f, 95f)
-                        val oy = (totalY * 0.32f).coerceIn(-115f, 95f)
+                        val ox = (totalX * 0.16f).coerceIn(-42f, 42f)
+                        val oy = (totalY * 0.14f).coerceIn(-48f, 42f)
                         scope.launch { state.offsetX.snapTo(ox) }
                         scope.launch { state.offsetY.snapTo(oy) }
                     }
@@ -243,12 +250,12 @@ private fun Modifier.glassStretchDrag(
                     if (totalY < -swipeUpPx && kotlin.math.abs(totalY) > kotlin.math.abs(totalX)) {
                         onSwipeUp()
                     }
-                    val springBack = spring<Float>(dampingRatio = 0.42f, stiffness = 300f)
+                    val springBack = spring<Float>(dampingRatio = 0.86f, stiffness = 340f)
                     scope.launch {
-                        state.offsetX.animateTo(0f, springBack, initialVelocity = velX * 0.38f)
+                        state.offsetX.animateTo(0f, springBack, initialVelocity = velX * 0.16f)
                     }
                     scope.launch {
-                        state.offsetY.animateTo(0f, springBack, initialVelocity = velY * 0.32f)
+                        state.offsetY.animateTo(0f, springBack, initialVelocity = velY * 0.14f)
                     }
                 }
             }
@@ -257,13 +264,12 @@ private fun Modifier.glassStretchDrag(
     return this.then(gesture).graphicsLayer {
         val ox = state.offsetX.value
         val oy = state.offsetY.value
-        scaleX = 1f + kotlin.math.abs(ox) / 560f - kotlin.math.abs(oy) / 2600f
-        scaleY = 1f + kotlin.math.abs(oy) / 680f - kotlin.math.abs(ox) / 2600f
-        translationX = ox * 0.55f
-        translationY = oy * 0.55f
-        rotationY = (ox / 13f).coerceIn(-7f, 7f)
-        rotationX = (-oy / 17f).coerceIn(-6f, 6f)
-        cameraDistance = 36f
+        // Deformacao sutil: material premium respondendo ao dedo,
+        // sem inclinacao 3D e sem virar gelatina.
+        scaleX = 1f + kotlin.math.abs(ox) / 1500f - kotlin.math.abs(oy) / 6000f
+        scaleY = 1f + kotlin.math.abs(oy) / 1800f - kotlin.math.abs(ox) / 6000f
+        translationX = ox * 0.5f
+        translationY = oy * 0.5f
         transformOrigin = TransformOrigin(
             when { ox > 2f -> 0.08f; ox < -2f -> 0.92f; else -> 0.5f },
             when { oy > 2f -> 0.08f; oy < -2f -> 0.92f; else -> 0.5f },
@@ -289,18 +295,8 @@ class MainActivity : ComponentActivity() {
             val am = getSystemService(ActivityManager::class.java)
             (pm?.isPowerSaveMode == true) || (am?.isLowRamDevice == true)
         } catch (_: Exception) { false }
-        // Vidro liquido de verdade: blur do que esta atras da janela
-        // (papel de parede) no Android 12+, quando o sistema permite.
-        // Sem blur, os cards sobem a opacidade (fallback elegante).
-        if (Build.VERSION.SDK_INT >= 31 && !AuroraPerf.reduced) {
-            try {
-                val wm = getSystemService(WindowManager::class.java)
-                if (wm?.isCrossWindowBlurEnabled == true) {
-                    window.setBackgroundBlurRadius(40)
-                    AuroraPerf.backdropBlur = true
-                }
-            } catch (_: Exception) { }
-        }
+        // Sem blur de janela inteira: o vidro e localizado em cada
+        // card, a partir do papel de parede desfocado (GlassBackdrop).
         setContent {
             MaterialTheme(colorScheme = lightColorScheme()) { AuroraHome() }
         }
@@ -338,6 +334,94 @@ private fun drawableToBitmap(d: Drawable?): Bitmap? {
         d.draw(canvas)
         bmp
     } catch (_: Exception) { null }
+}
+
+
+/**
+ * Vidro de verdade (0.3.2): o papel de parede e capturado uma vez,
+ * desfocado + saturado em cache, e desenhado CLIPADO dentro de cada card
+ * alinhado a posicao dele na tela -- backdrop blur localizado, com a foto
+ * nitida fora dos cards. Sem permissao invasiva: se o sistema nao entregar
+ * o wallpaper, retorna null e o card usa o fallback claro quase opaco.
+ * Nada de blur por quadro: a imagem ja nasce pronta.
+ */
+private class GlassBackdrop(val image: ImageBitmap, val scale: Float)
+
+private fun loadGlassBackdrop(context: Context, screenW: Int, screenH: Int): GlassBackdrop? {
+    if (screenW <= 0 || screenH <= 0) return null
+    return try {
+        val wm = WallpaperManager.getInstance(context)
+        val drawable = try {
+            wm.peekDrawable(WallpaperManager.FLAG_SYSTEM)
+        } catch (_: Exception) { null } ?: try {
+            @Suppress("DEPRECATION") wm.drawable
+        } catch (_: Exception) { null } ?: return null
+        val iw = drawable.intrinsicWidth
+        val ih = drawable.intrinsicHeight
+        if (iw <= 0 || ih <= 0) return null
+        // Fonte limitada pra nao estourar memoria com wallpaper gigante.
+        val srcW = iw.coerceAtMost(1440)
+        val srcH = (ih.toLong() * srcW / iw).toInt().coerceAtLeast(1)
+        val src = Bitmap.createBitmap(srcW, srcH, Bitmap.Config.ARGB_8888)
+        drawable.setBounds(0, 0, srcW, srcH)
+        drawable.draw(Canvas(src))
+        // Recorte central na proporcao da tela, em 1/4 da resolucao:
+        // o proprio downscale ja e metade do desfoque.
+        val targetW = (screenW / 4).coerceAtLeast(90)
+        val targetH = (screenH / 4).coerceAtLeast(160)
+        val targetAspect = targetW.toFloat() / targetH
+        val srcAspect = srcW.toFloat() / srcH
+        val cropW: Int
+        val cropH: Int
+        if (srcAspect > targetAspect) {
+            cropH = srcH; cropW = (srcH * targetAspect).toInt().coerceIn(1, srcW)
+        } else {
+            cropW = srcW; cropH = (srcW / targetAspect).toInt().coerceIn(1, srcH)
+        }
+        val crop = Bitmap.createBitmap(
+            src, (srcW - cropW) / 2, (srcH - cropH) / 2, cropW, cropH,
+        )
+        // Saturacao leve: vidro sobre foto ganha vida sem gritar.
+        val saturated = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.35f) })
+        }
+        Canvas(saturated).drawBitmap(
+            crop, Rect(0, 0, cropW, cropH), Rect(0, 0, targetW, targetH), paint,
+        )
+        // Desfoque por downscale/upscale suave, duas passadas, uma vez so.
+        var blurred = saturated
+        repeat(2) {
+            val small = Bitmap.createScaledBitmap(
+                blurred, (targetW / 6).coerceAtLeast(12), (targetH / 6).coerceAtLeast(20), true,
+            )
+            blurred = Bitmap.createScaledBitmap(small, targetW, targetH, true)
+        }
+        GlassBackdrop(blurred.asImageBitmap(), targetW.toFloat() / screenW)
+    } catch (_: Exception) { null }
+}
+
+/** Desenha o wallpaper desfocado alinhado a tela, clipado pela forma pai. */
+private fun Modifier.glassBackdrop(
+    backdrop: GlassBackdrop?,
+    offsetInScreen: () -> Offset,
+): Modifier {
+    if (backdrop == null) return this
+    return drawBehind {
+        val off = offsetInScreen()
+        val img = backdrop.image
+        val srcX = (off.x * backdrop.scale).toInt().coerceIn(0, img.width - 1)
+        val srcY = (off.y * backdrop.scale).toInt().coerceIn(0, img.height - 1)
+        val srcW = (size.width * backdrop.scale).toInt().coerceIn(1, img.width - srcX)
+        val srcH = (size.height * backdrop.scale).toInt().coerceIn(1, img.height - srcY)
+        drawImage(
+            image = img,
+            srcOffset = IntOffset(srcX, srcY),
+            srcSize = IntSize(srcW, srcH),
+            dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1),
+            filterQuality = FilterQuality.High,
+        )
+    }
 }
 
 fun normalize(s: String): String =
@@ -432,9 +516,9 @@ private fun AuroraHome() {
     LaunchedEffect(appsMode) {
         if (appsMode) {
             appsMounted = true
-            morph.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 250f))
+            morph.animateTo(1f, spring(dampingRatio = 0.90f, stiffness = 300f))
         } else if (appsMounted) {
-            morph.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 250f))
+            morph.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 300f))
             appsMounted = false
         }
     }
@@ -501,19 +585,35 @@ private fun AuroraHome() {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val screenW = maxWidth
         val screenH = maxHeight
+        val density = LocalDensity.current
+        val screenWpx = with(density) { screenW.toPx() }
+        val screenHpx = with(density) { screenH.toPx() }
+        val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+        // Wallpaper desfocado em cache, carregado uma vez fora da UI.
+        var backdrop by remember(screenW, screenH) { mutableStateOf<GlassBackdrop?>(null) }
+        LaunchedEffect(screenW, screenH) {
+            if (!AuroraPerf.reduced) {
+                backdrop = withContext(Dispatchers.IO) {
+                    loadGlassBackdrop(context, screenWpx.toInt(), screenHpx.toInt())
+                }
+            }
+        }
         // Proporcoes da ilustracao aprovada: cards ~78% da largura, margem
         // esquerda ~7%, Hoje ~28% da altura, vao ~2%, Favoritos ~48%.
         // No modo apps a coluna estica: Hoje encolhe virando busca e a
         // lista ocupa o restante, na MESMA coluna de vidro.
         val sideGap = screenW * 0.07f
         val cardWidth = screenW * 0.78f
+        val cardXpx = with(density) { sideGap.toPx() }
+        val topYpx = statusTopPx + with(density) { (screenH * 0.02f).toPx() }
+        val gapPx = with(density) { (screenH * 0.02f).toPx() }
         val topHeight by animateDpAsState(
             if (appsMode) screenH * 0.13f else screenH * 0.28f,
-            spring(dampingRatio = 0.62f, stiffness = 250f), label = "topCard",
+            spring(dampingRatio = 0.90f, stiffness = 300f), label = "topCard",
         )
         val columnHeight by animateDpAsState(
             if (appsMode) screenH * 0.88f else screenH * 0.78f,
-            spring(dampingRatio = 0.62f, stiffness = 250f), label = "column",
+            spring(dampingRatio = 0.90f, stiffness = 300f), label = "column",
         )
         // Veu suave atras dos cards no modo apps (legibilidade), lido na
         // fase de desenho: nao recompoe a arvore durante a animacao.
@@ -539,13 +639,15 @@ private fun AuroraHome() {
                     ),
                 fillContent = true,
                 stretch = hojeStretch,
+                backdrop = backdrop,
+                backdropOffset = { Offset(cardXpx, topYpx) },
             ) {
                 Box(Modifier.fillMaxSize()) {
                     Box(
                         Modifier.fillMaxSize().graphicsLayer {
                             val v = morph.value
                             alpha = (1f - v * 1.7f).coerceIn(0f, 1f)
-                            scaleY = 1f - 0.10f * v
+                            scaleY = 1f - 0.04f * v
                             transformOrigin = TransformOrigin(0.5f, 0f)
                         }
                     ) {
@@ -577,7 +679,7 @@ private fun AuroraHome() {
                             Modifier.fillMaxSize().graphicsLayer {
                                 val v = morph.value
                                 alpha = ((v - 0.25f) * 1.8f).coerceIn(0f, 1f)
-                                scaleY = 0.82f + 0.18f * v
+                                scaleY = 0.94f + 0.06f * v
                                 transformOrigin = TransformOrigin(0.5f, 0.5f)
                             }
                         ) {
@@ -608,13 +710,17 @@ private fun AuroraHome() {
                     ),
                 fillContent = true,
                 stretch = favStretch,
+                backdrop = backdrop,
+                backdropOffset = {
+                    Offset(cardXpx, topYpx + with(density) { topHeight.toPx() } + gapPx)
+                },
             ) {
                 Box(Modifier.fillMaxSize()) {
                     Box(
                         Modifier.fillMaxSize().graphicsLayer {
                             val v = morph.value
                             alpha = (1f - v * 1.7f).coerceIn(0f, 1f)
-                            scaleY = 1f + 0.06f * v
+                            scaleY = 1f + 0.025f * v
                             transformOrigin = TransformOrigin(0.5f, 1f)
                         }
                     ) {
@@ -631,8 +737,8 @@ private fun AuroraHome() {
                                 val v = morph.value
                                 alpha = ((v - 0.20f) * 1.7f).coerceIn(0f, 1f)
                                 // A lista nasce esticando de baixo, como vidro.
-                                scaleY = 0.86f + 0.14f * v
-                                translationY = (1f - v) * 60f
+                                scaleY = 0.95f + 0.05f * v
+                                translationY = (1f - v) * 24f
                                 transformOrigin = TransformOrigin(0.5f, 1f)
                             }
                         ) {
@@ -662,6 +768,10 @@ private fun AuroraHome() {
                 .width(30.dp)
                 .height(screenH * 0.62f),
             onLetter = { letter -> openApps(letter, false) },
+            backdrop = backdrop,
+            backdropOffset = {
+                Offset(screenWpx - with(density) { 34.dp.toPx() }, screenHpx * 0.29f)
+            },
         )
     }
 
@@ -680,8 +790,8 @@ private fun AuroraHome() {
                     .graphicsLayer {
                         val v = p.value
                         alpha = v.coerceIn(0f, 1f)
-                        scaleX = 0.94f + 0.06f * v
-                        scaleY = 0.84f + 0.16f * v
+                        scaleX = 0.98f + 0.02f * v
+                        scaleY = 0.95f + 0.05f * v
                         transformOrigin = TransformOrigin(0.5f, 0.5f)
                     }
             ) {
@@ -770,7 +880,7 @@ private fun SearchContent(
                 modifier = Modifier
                     .weight(1f)
                     .onFocusChanged { searchFocused = it.isFocused }
-                    .glassSquash(searchFocused, squashY = 1.05f)
+                    .glassSquash(searchFocused, squashY = 1.02f)
                     .focusRequester(focus),
             )
             if (letter != null && query.isBlank()) {
@@ -851,19 +961,22 @@ private fun CardSurface(
     modifier: Modifier = Modifier,
     fillContent: Boolean = false,
     stretch: GlassStretchState? = null,
+    backdrop: GlassBackdrop? = null,
+    backdropOffset: () -> Offset = { Offset.Zero },
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(28.dp)
-    val glass = AuroraPerf.backdropBlur && !AuroraPerf.reduced
     Box(
         modifier
             .shadow(18.dp, shape, clip = false)
             .clip(shape)
+            // Vidro de verdade: wallpaper desfocado clipado e alinhado a
+            // tela dentro do card; por cima, veu branco leve pra leitura.
+            // Sem wallpaper acessivel, fallback claro quase opaco.
+            .glassBackdrop(backdrop, backdropOffset)
             .background(
-                // Vidro claro translucido: com blur atras, a foto aparece
-                // desfocada; sem blur, opacidade maior mantem a leitura.
-                if (glass) Brush.verticalGradient(
-                    listOf(Color(0xA8FFFFFF), CardColor, Color(0x94F1EADD))
+                if (backdrop != null) Brush.verticalGradient(
+                    listOf(Color(0x6BFFFFFF), Color(0x4DFBF7F0), Color(0x59F1EADD))
                 ) else Brush.verticalGradient(
                     listOf(Color(0xF2FFFFFF), Color(0xE8FBF7F0), Color(0xE0F1EADD))
                 )
@@ -902,7 +1015,7 @@ private fun CardSurface(
                         drawRect(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = (0.30f + 0.28f * mag).coerceAtMost(0.58f)),
+                                    Color.White.copy(alpha = (0.22f + 0.16f * mag).coerceAtMost(0.38f)),
                                     Color.Transparent,
                                 ),
                                 center = Offset(size.width * 0.28f + ox * 0.8f, 40f + oy * 0.8f),
@@ -968,7 +1081,7 @@ private fun HojeContent(
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .glassSquash(clockPressed, squashY = 0.95f)
+                    .glassSquash(clockPressed, squashY = 0.985f)
                     .clickable(enabled = enabled, interactionSource = clockInteraction, indication = null) { onTapClock() },
             )
             val dateInteraction = remember { MutableInteractionSource() }
@@ -980,7 +1093,7 @@ private fun HojeContent(
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .glassSquash(datePressed, squashY = 0.92f)
+                    .glassSquash(datePressed, squashY = 0.98f)
                     .clickable(enabled = enabled, interactionSource = dateInteraction, indication = null) { onTapDate() },
             )
             Spacer(Modifier.weight(1f))
@@ -1079,7 +1192,12 @@ private fun AppRow(
 }
 
 @Composable
-private fun AlphabetRail(modifier: Modifier = Modifier, onLetter: (String) -> Unit) {
+private fun AlphabetRail(
+    modifier: Modifier = Modifier,
+    onLetter: (String) -> Unit,
+    backdrop: GlassBackdrop? = null,
+    backdropOffset: () -> Offset = { Offset.Zero },
+) {
     val letters = remember { ('A'..'Z').map { it.toString() } + "#" }
     var activeIndex by remember { mutableStateOf(-1) }
     // Posicao animada do polegar: a ampliacao das letras e lida na fase de
@@ -1094,7 +1212,7 @@ private fun AlphabetRail(modifier: Modifier = Modifier, onLetter: (String) -> Un
                 scope.launch {
                     activePos.animateTo(
                         idx.toFloat(),
-                        spring(dampingRatio = 0.55f, stiffness = 700f),
+                        spring(dampingRatio = 0.85f, stiffness = 650f),
                     )
                 }
                 try { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) { }
@@ -1107,10 +1225,9 @@ private fun AlphabetRail(modifier: Modifier = Modifier, onLetter: (String) -> Un
     Column(
         modifier
             .clip(RoundedCornerShape(16.dp))
+            .glassBackdrop(backdrop, backdropOffset)
             .background(
-                Color.White.copy(
-                    alpha = if (AuroraPerf.backdropBlur && !AuroraPerf.reduced) 0.34f else 0.62f
-                )
+                Color.White.copy(alpha = if (backdrop != null) 0.30f else 0.62f)
             )
             .border(1.dp, Color.White.copy(alpha = 0.80f), RoundedCornerShape(16.dp))
             .padding(vertical = 6.dp)
@@ -1168,7 +1285,7 @@ private fun AlphabetRail(modifier: Modifier = Modifier, onLetter: (String) -> Un
                         val dist = kotlin.math.abs(index - activePos.value)
                         val scale = when {
                             dist >= 3f -> 1f
-                            else -> 1f + 0.65f * kotlin.math.exp(-dist * dist * 1.4f)
+                            else -> 1f + 0.32f * kotlin.math.exp(-dist * dist * 1.4f)
                         }
                         scaleX = scale
                         scaleY = scale
