@@ -1,33 +1,15 @@
-<div align="center">
-  <h1>Aurora V</h1>
-  <p><strong>O amanhecer, através do vidro.</strong></p>
-  <p>Launcher Android de lista limpa: favoritos perto do polegar, apps de A a Z a um deslize, animações suaves em alta taxa de quadros e nenhum rastreamento.</p>
-</div>
+# Aurora V — O amanhecer, através do vidro
 
-## Sobre
+Launcher Android de vidro líquido: cards translúcidos sobre o papel de parede, alfabeto na zona do polegar, busca universal, centro de notificações próprio e modos do dia. Calma, física e privacidade — tudo no aparelho, sem anúncios.
 
-Toda manhã, você abre um vidro. O Aurora V é a janela dessa primeira tela do dia: calma na superfície, com o que importa embaixo, perto do polegar — e poder escondido por baixo.
+## Desenvolvimento atual: Aurora V Novo (branch `novo-zero`)
 
-- **Tela inicial limpa** — favoritos escolhidos desde a primeira abertura, sem grade de ícones gritando.
-- **Lista A–Z** — todos os apps em ordem alfabética, com trilho de letras focado na parte inferior da tela.
-- **Configuração inicial** — na primeira abertura, escolha o que aparece: favoritos, apps mais usados, efeitos, relógio, agenda, player e widgets.
-- **Fluidez** — perfil suave por padrão, maior taxa de atualização da tela e efeitos pesados desligados até você pedir.
-- **Privacidade** — sem anúncios, sem rastreamento e sem permissão de internet; os dados ficam no aparelho.
+O Aurora V Novo é o desenvolvimento atual: um launcher escrito **do zero** em Kotlin/Jetpack Compose (pacote `app.aurorav.next`, código em `app/src-novo/`), sem código do Grace. É ele que recebe as versões novas (0.8.0, 0.9.0, 1.0.0...) com CI verde e APK instalando por cima.
 
-Requer Android 9 (API 28) ou posterior.
+## Legado arquivado: Grace (branch `legado-grace`)
 
-## Compilar
+A base anterior, derivada do [GraceLauncher](https://github.com/Galaxy-rio/GraceLauncher) (GPL-3.0, créditos aos autores originais), está arquivada na branch **`legado-grace`** para histórico. A `master` guarda essa mesma base legada. O legado não recebe mais desenvolvimento; arquivos mortos dele (fastlane, traduções extras, fontes de outros alfabetos) permanecem apenas no arquivo histórico, fora do caminho do Novo — o build do Novo usa somente `app/src-novo/`.
 
-Instale OpenJDK 21, Android SDK Platform 37 e Build Tools 36.1.0 e compile o APK de depuração com o Gradle wrapper incluído:
+## Licença
 
-```shell
-./gradlew :app:assembleDebug
-```
-
-O APK é gerado em `app/build/outputs/apk/debug/app-debug.apk`.
-
-## Créditos e licença
-
-O Aurora V nasceu como fork do [Grace Launcher](https://github.com/Galaxy-rio/GraceLauncher), de Galaxy-rio, e agradece a base: lista alfabética, favoritos, atalhos e personalização. O layout em lista se inspira no [Niagara Launcher](https://niagaralauncher.app/).
-
-Este projeto é software livre sob a [GNU General Public License v3.0](LICENSE), como o projeto original. Ao distribuir o Aurora V, o código-fonte correspondente acompanha a distribuição sob a mesma licença.
+GPL-3.0 (ver `LICENSE`), com créditos ao GraceLauncher pela base histórica arquivada.
