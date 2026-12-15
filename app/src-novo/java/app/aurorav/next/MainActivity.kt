@@ -76,6 +76,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
@@ -583,6 +585,13 @@ private class FavoritesStore(context: Context) {
     // Mao do polegar (0.4.0): espelha coluna de cards e alfabeto.
     fun leftHanded(): Boolean = prefs.getBoolean("left_handed", false)
     fun saveLeftHanded(v: Boolean) { prefs.edit().putBoolean("left_handed", v).apply() }
+    // Altura manual da regiao dos cards (0.4.2): fracao da tela,
+    // 60%-92%, padrao 78% (proporcao da ilustracao), persistida.
+    fun cardHeightPct(): Float =
+        prefs.getFloat("card_height_pct", 0.78f).coerceIn(0.60f, 0.92f)
+    fun saveCardHeightPct(v: Float) {
+        prefs.edit().putFloat("card_height_pct", v.coerceIn(0.60f, 0.92f)).apply()
+    }
 }
 
 private data class NextEvent(val title: String, val begin: Long)
@@ -673,6 +682,7 @@ private fun AuroraHome() {
         }
     }
     var leftHanded by remember { mutableStateOf(FavoritesStore(context).leftHanded()) }
+    var cardHeightPct by remember { mutableStateOf(FavoritesStore(context).cardHeightPct()) }
     var showSettings by remember { mutableStateOf(false) }
     var selectedLetter by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
@@ -788,12 +798,15 @@ private fun AuroraHome() {
         }
         val topYpx = statusTopPx + with(density) { (screenH * 0.02f).toPx() }
         val gapPx = with(density) { (screenH * 0.02f).toPx() }
+        // Altura manual (0.4.2): a coluna Hoje+Favoritos segue o
+        // ajuste do usuario ao vivo, mantendo a proporcao 28:48.
         val topHeight by animateDpAsState(
-            if (appsMode) screenH * 0.13f else screenH * 0.28f,
+            if (appsMode) screenH * 0.13f
+            else screenH * ((cardHeightPct - 0.02f) * 28f / 76f),
             spring(dampingRatio = 0.90f, stiffness = 300f), label = "topCard",
         )
         val columnHeight by animateDpAsState(
-            if (appsMode) screenH * 0.88f else screenH * 0.78f,
+            if (appsMode) screenH * 0.88f else screenH * cardHeightPct,
             spring(dampingRatio = 0.90f, stiffness = 300f), label = "column",
         )
         // Veu suave atras dos cards no modo apps (legibilidade), lido na
@@ -950,10 +963,46 @@ private fun AuroraHome() {
                             )
                         }
                     }
+                    if (!appsMode && !notifMode) {
+                        // Arrastar a borda inferior ajusta a altura dos
+                        // cards direto na home (0.4.2), persistido.
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 7.dp)
+                                .width(64.dp)
+                                .height(18.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Color.White.copy(alpha = 0.30f))
+                                .border(1.dp, Color.White.copy(alpha = 0.75f), RoundedCornerShape(9.dp))
+                                .pointerInput(screenHpx) {
+                                    detectVerticalDragGestures(
+                                        onDragEnd = {
+                                            FavoritesStore(context)
+                                                .saveCardHeightPct(cardHeightPct)
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            cardHeightPct = (cardHeightPct +
+                                                dragAmount / screenHpx)
+                                                .coerceIn(0.60f, 0.92f)
+                                        },
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier.width(28.dp).height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Ink.copy(alpha = 0.45f))
+                            )
+                        }
+                    }
                 }
             }
         }
 
+        // (handle inserido dentro do card abaixo via overlay)
         // Alfabeto ancorado EMBAIXO, na zona do polegar (nunca no topo),
         // pilula de vidro com A-Z inteiro. Persistente nos dois estados:
         // tocar/arrastar morfa a mesma tela pra lista da letra.
@@ -1026,6 +1075,39 @@ private fun AuroraHome() {
                             )
                         }
                     }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Altura dos cards · ${(cardHeightPct * 100).toInt()}%",
+                        color = InkSoft, fontSize = 14.sp,
+                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            cardHeightPct = (cardHeightPct - 0.02f).coerceIn(0.60f, 0.92f)
+                            FavoritesStore(context).saveCardHeightPct(cardHeightPct)
+                        }) { Text("−", color = Ink, fontSize = 20.sp) }
+                        Slider(
+                            value = cardHeightPct,
+                            onValueChange = { cardHeightPct = it },
+                            onValueChangeFinished = {
+                                FavoritesStore(context).saveCardHeightPct(cardHeightPct)
+                            },
+                            valueRange = 0.60f..0.92f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Accent,
+                                activeTrackColor = Accent,
+                                inactiveTrackColor = Ink.copy(alpha = 0.20f),
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            cardHeightPct = (cardHeightPct + 0.02f).coerceIn(0.60f, 0.92f)
+                            FavoritesStore(context).saveCardHeightPct(cardHeightPct)
+                        }) { Text("+", color = Ink, fontSize = 20.sp) }
+                    }
+                    Text(
+                        "Ou arraste a bordinha embaixo do card Favoritos.",
+                        color = InkSoft, fontSize = 12.sp,
+                    )
                     Spacer(Modifier.height(6.dp))
                     Text("Vidro", color = InkSoft, fontSize = 14.sp)
                     TextButton(onClick = {
