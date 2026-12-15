@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -124,6 +125,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.Normalizer
@@ -429,31 +432,73 @@ private fun drawableToBitmap(d: Drawable?): Bitmap? {
  */
 private class GlassBackdrop(val image: ImageBitmap, val scale: Float)
 
+private fun glassPhotoFile(context: Context): File =
+    File(context.filesDir, "glass_photo.jpg")
+
+/**
+ * Foto do vidro escolhida pelo usuario (0.4.1): caminho garantido quando
+ * o Samsung/Android nao entrega o wallpaper ao app. Copia a imagem pro
+ * armazenamento interno e tenta defini-la como papel de parede, pra foto
+ * nitida fora dos cards e desfocada dentro serem a mesma.
+ */
+private fun saveGlassPhoto(context: Context, uri: Uri): Boolean = try {
+    val input = context.contentResolver.openInputStream(uri) ?: return false
+    val tmp = File(context.filesDir, "glass_photo.tmp")
+    input.use { inp -> FileOutputStream(tmp).use { out -> inp.copyTo(out) } }
+    if (!tmp.renameTo(glassPhotoFile(context))) {
+        tmp.copyTo(glassPhotoFile(context), overwrite = true); tmp.delete()
+    }
+    // Opcional: vira papel de parede de verdade (permissao SET_WALLPAPER).
+    try {
+        val bmp = decodeSampled(glassPhotoFile(context), 1440)
+        if (bmp != null) WallpaperManager.getInstance(context).setBitmap(bmp)
+    } catch (_: Throwable) { }
+    true
+} catch (_: Throwable) { false }
+
+private fun decodeSampled(file: File, maxDim: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxDim) sample *= 2
+    return BitmapFactory.decodeFile(
+        file.absolutePath,
+        BitmapFactory.Options().apply { inSampleSize = sample },
+    )
+}
+
 private fun loadGlassBackdrop(context: Context, screenW: Int, screenH: Int): GlassBackdrop? {
     if (screenW <= 0 || screenH <= 0) return null
     return try {
-        val wm = WallpaperManager.getInstance(context)
-        // peekDrawable(int) so existe do Android 14 (API 34) pra cima e
-        // pode lancar SecurityException sem MANAGE_EXTERNAL_STORAGE:
-        // qualquer falha cai no fallback claro, sem derrubar o launcher.
-        val drawable = try {
-            if (android.os.Build.VERSION.SDK_INT >= 34) {
-                wm.peekDrawable(WallpaperManager.FLAG_SYSTEM)
-            } else {
-                @Suppress("DEPRECATION") wm.peekDrawable()
+        // 1) Foto escolhida pelo usuario: sempre funciona.
+        // 2) Wallpaper do sistema: pode ser negado (Samsung/Android 14+).
+        val src: Bitmap = run {
+            val chosen = glassPhotoFile(context)
+            if (chosen.exists()) decodeSampled(chosen, 1440) else null
+        } ?: run {
+            val wm = WallpaperManager.getInstance(context)
+            val drawable = try {
+                if (android.os.Build.VERSION.SDK_INT >= 34) {
+                    wm.peekDrawable(WallpaperManager.FLAG_SYSTEM)
+                } else {
+                    @Suppress("DEPRECATION") wm.peekDrawable()
+                }
+            } catch (_: Throwable) { null } ?: try {
+                @Suppress("DEPRECATION") wm.drawable
+            } catch (_: Throwable) { null } ?: return null
+            val iw = drawable.intrinsicWidth
+            val ih = drawable.intrinsicHeight
+            if (iw <= 0 || ih <= 0) return null
+            val srcW = iw.coerceAtMost(1440)
+            val srcH = (ih.toLong() * srcW / iw).toInt().coerceAtLeast(1)
+            Bitmap.createBitmap(srcW, srcH, Bitmap.Config.ARGB_8888).also { bmp ->
+                drawable.setBounds(0, 0, srcW, srcH)
+                drawable.draw(Canvas(bmp))
             }
-        } catch (_: Throwable) { null } ?: try {
-            @Suppress("DEPRECATION") wm.drawable
-        } catch (_: Throwable) { null } ?: return null
-        val iw = drawable.intrinsicWidth
-        val ih = drawable.intrinsicHeight
-        if (iw <= 0 || ih <= 0) return null
-        // Fonte limitada pra nao estourar memoria com wallpaper gigante.
-        val srcW = iw.coerceAtMost(1440)
-        val srcH = (ih.toLong() * srcW / iw).toInt().coerceAtLeast(1)
-        val src = Bitmap.createBitmap(srcW, srcH, Bitmap.Config.ARGB_8888)
-        drawable.setBounds(0, 0, srcW, srcH)
-        drawable.draw(Canvas(src))
+        }
+        val srcW = src.width
+        val srcH = src.height
         // Recorte central na proporcao da tela, em 1/4 da resolucao:
         // o proprio downscale ja e metade do desfoque.
         val targetW = (screenW / 4).coerceAtLeast(90)
@@ -470,19 +515,19 @@ private fun loadGlassBackdrop(context: Context, screenW: Int, screenH: Int): Gla
         val crop = Bitmap.createBitmap(
             src, (srcW - cropW) / 2, (srcH - cropH) / 2, cropW, cropH,
         )
-        // Saturacao leve: vidro sobre foto ganha vida sem gritar.
+        // Saturacao: vidro sobre foto ganha vida sem gritar.
         val saturated = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.35f) })
+            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.45f) })
         }
         Canvas(saturated).drawBitmap(
             crop, Rect(0, 0, cropW, cropH), Rect(0, 0, targetW, targetH), paint,
         )
-        // Desfoque por downscale/upscale suave, duas passadas, uma vez so.
+        // Desfoque forte por downscale/upscale, em cache, nada por quadro.
         var blurred = saturated
-        repeat(2) {
+        repeat(3) {
             val small = Bitmap.createScaledBitmap(
-                blurred, (targetW / 6).coerceAtLeast(12), (targetH / 6).coerceAtLeast(20), true,
+                blurred, (targetW / 7).coerceAtLeast(10), (targetH / 7).coerceAtLeast(16), true,
             )
             blurred = Bitmap.createScaledBitmap(small, targetW, targetH, true)
         }
@@ -639,14 +684,37 @@ private fun AuroraHome() {
     var weather by remember { mutableStateOf<String?>(null) }
     var permTick by remember { mutableStateOf(0) }
 
+    val scope = rememberCoroutineScope()
+    var backdropTick by remember { mutableStateOf(0) }
+    val photoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                withContext(Dispatchers.IO) { saveGlassPhoto(context, uri) }
+                backdropTick++
+            }
+        }
+    }
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permTick++ }
 
+    // Superficies EXCLUSIVAS (0.4.1): home XOR apps XOR notificacoes.
+    // Abrir uma fecha a outra -- nada de relogio duplicado nem card
+    // vazando atras da superficie ativa.
     fun openApps(letter: String?, focusSearch: Boolean) {
         if (letter != null) { selectedLetter = letter; query = "" }
         autoFocusSearch = focusSearch
+        notifMode = false
         appsMode = true
+    }
+    fun openNotif() {
+        keyboard?.hide()
+        appsMode = false
+        query = ""
+        selectedLetter = null
+        notifMode = true
     }
     fun closeApps() {
         keyboard?.hide()
@@ -699,7 +767,7 @@ private fun AuroraHome() {
         val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
         // Wallpaper desfocado em cache, carregado uma vez fora da UI.
         var backdrop by remember(screenW, screenH) { mutableStateOf<GlassBackdrop?>(null) }
-        LaunchedEffect(screenW, screenH) {
+        LaunchedEffect(screenW, screenH, backdropTick) {
             if (!AuroraPerf.reduced) {
                 backdrop = withContext(Dispatchers.IO) {
                     loadGlassBackdrop(context, screenWpx.toInt(), screenHpx.toInt())
@@ -737,6 +805,15 @@ private fun AuroraHome() {
         )
         Column(
             Modifier
+                .graphicsLayer {
+                    // Sob o centro de notificacoes a home some por
+                    // completo (alpha zero), sem fantasma atras.
+                    val v = notifMorph.value
+                    alpha = (1f - v * 1.7f).coerceIn(0f, 1f)
+                    scaleY = 1f - 0.03f * v
+                    translationY = -28f * v
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                }
                 .align(if (leftHanded) Alignment.TopEnd else Alignment.TopStart)
                 .statusBarsPadding()
                 .imePadding()
@@ -753,7 +830,7 @@ private fun AuroraHome() {
                     .glassEntrance(0)
                     .then(
                         if (appsMode) Modifier
-                        else Modifier.glassStretchDrag(hojeStretch, onSwipeUp = { openApps(null, true) }, onSwipeDown = { notifMode = true })
+                        else Modifier.glassStretchDrag(hojeStretch, onSwipeUp = { openApps(null, true) }, onSwipeDown = { openNotif() })
                     ),
                 fillContent = true,
                 stretch = hojeStretch,
@@ -825,7 +902,7 @@ private fun AuroraHome() {
                     .glassEntrance(90)
                     .then(
                         if (appsMode) Modifier
-                        else Modifier.glassStretchDrag(favStretch, onSwipeUp = { openApps(null, true) }, onSwipeDown = { notifMode = true })
+                        else Modifier.glassStretchDrag(favStretch, onSwipeUp = { openApps(null, true) }, onSwipeDown = { openNotif() })
                     ),
                 fillContent = true,
                 stretch = favStretch,
@@ -881,7 +958,11 @@ private fun AuroraHome() {
         // pilula de vidro com A-Z inteiro. Persistente nos dois estados:
         // tocar/arrastar morfa a mesma tela pra lista da letra.
         AlphabetRail(
+            enabled = !notifMode,
             modifier = Modifier
+                .graphicsLayer {
+                    alpha = (1f - notifMorph.value * 1.7f).coerceIn(0f, 1f)
+                }
                 .align(if (leftHanded) Alignment.BottomStart else Alignment.BottomEnd)
                 .padding(
                     start = if (leftHanded) 4.dp else 0.dp,
@@ -945,6 +1026,18 @@ private fun AuroraHome() {
                             )
                         }
                     }
+                    Spacer(Modifier.height(6.dp))
+                    Text("Vidro", color = InkSoft, fontSize = 14.sp)
+                    TextButton(onClick = {
+                        showSettings = false
+                        photoLauncher.launch("image/*")
+                    }) { Text("Escolher foto do vidro", color = Accent) }
+                    Text(
+                        "A foto vira o fundo desfocado dentro dos cards " +
+                            "(e o papel de parede). Sem ela, o vidro usa " +
+                            "o papel de parede atual quando o sistema deixa.",
+                        color = InkSoft, fontSize = 12.sp,
+                    )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "Deslize pra baixo na tela inicial pro centro de notificações.",
@@ -1067,9 +1160,9 @@ private fun SearchContent(
                     focusedTextColor = Ink,
                     unfocusedTextColor = Ink,
                     disabledTextColor = Ink,
-                    focusedContainerColor = Color.White.copy(alpha = 0.35f),
-                    unfocusedContainerColor = Color.White.copy(alpha = 0.22f),
-                    disabledContainerColor = Color.White.copy(alpha = 0.22f),
+                    focusedContainerColor = Color.White.copy(alpha = 0.20f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.12f),
+                    disabledContainerColor = Color.White.copy(alpha = 0.12f),
                     cursorColor = Accent,
                 ),
                 modifier = Modifier
@@ -1170,21 +1263,25 @@ private fun CardSurface(
             // Sem wallpaper acessivel, fallback claro quase opaco.
             .glassBackdrop(backdrop, backdropOffset)
             .background(
+                // Esquece o fosco (0.4.1): veu branco minimo sobre a
+                // foto desfocada; sem foto, gradiente aurora
+                // translucido sobre o papel de parede real -- nunca
+                // branco fosco opaco.
                 if (backdrop != null) Brush.verticalGradient(
-                    listOf(Color(0x6BFFFFFF), Color(0x4DFBF7F0), Color(0x59F1EADD))
-                ) else Brush.verticalGradient(
-                    listOf(Color(0xF2FFFFFF), Color(0xE8FBF7F0), Color(0xE0F1EADD))
+                    listOf(Color(0x33FFFFFF), Color(0x1FFBF7F0), Color(0x29F1EADD))
+                ) else Brush.linearGradient(
+                    listOf(Color(0x52F6C6D8), Color(0x40F7D9A0), Color(0x3DB9CDEB))
                 )
             )
             // Borda luminosa fina com franja de cor (refracao na borda):
             // branca em cima, rosa/dourado suaves descendo.
             .border(
-                1.2.dp,
+                1.4.dp,
                 Brush.verticalGradient(
                     listOf(
                         Color.White.copy(alpha = 0.95f),
-                        Color(0xFFF2B8C6).copy(alpha = 0.45f),
-                        Accent.copy(alpha = 0.35f),
+                        Color(0xFFF2B8C6).copy(alpha = 0.65f),
+                        Accent.copy(alpha = 0.55f),
                     )
                 ),
                 shape,
@@ -1334,11 +1431,17 @@ private fun FavoritosContent(
                     )
                 }
             } else {
-                // Linhas distribuidas pela altura toda do card grande,
-                // em vez de apertadas no topo.
+                // Poucos favoritos: respiro com teto, agrupados com
+                // elegancia (nada de vao gigante entre 3 itens).
+                // Muitos: distribui pela altura pra nao estourar.
                 Column(
-                    Modifier.weight(1f).fillMaxWidth(),
-                    verticalArrangement = Arrangement.SpaceEvenly,
+                    Modifier.weight(1f).fillMaxWidth()
+                        .padding(top = if (favorites.size <= 5) 14.dp else 0.dp),
+                    verticalArrangement = if (favorites.size <= 5) {
+                        Arrangement.spacedBy(20.dp)
+                    } else {
+                        Arrangement.SpaceEvenly
+                    },
                 ) {
                     favorites.forEach { app ->
                         AppRow(app, enabled, onOpen, onLongPress)
@@ -1391,6 +1494,7 @@ private fun AppRow(
 @Composable
 private fun AlphabetRail(
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onLetter: (String) -> Unit,
     backdrop: GlassBackdrop? = null,
     backdropOffset: () -> Offset = { Offset.Zero },
@@ -1424,13 +1528,14 @@ private fun AlphabetRail(
             .clip(RoundedCornerShape(16.dp))
             .glassBackdrop(backdrop, backdropOffset)
             .background(
-                Color.White.copy(alpha = if (backdrop != null) 0.30f else 0.62f)
+                Color.White.copy(alpha = if (backdrop != null) 0.16f else 0.30f)
             )
             .border(1.dp, Color.White.copy(alpha = 0.80f), RoundedCornerShape(16.dp))
             .padding(vertical = 6.dp)
             // Gesto unico do trilho inteiro (tocar ou arrastar): sem clique
             // por letra disputando o gesto nem recompondo a lista.
-            .pointerInput(letters) {
+            .pointerInput(letters, enabled) {
+                if (!enabled) return@pointerInput
                 awaitPointerEventScope {
                     while (true) {
                         val down = awaitPointerEvent().changes
@@ -1554,7 +1659,7 @@ private fun NotificationCenter(
     Box(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = (morph() * 0.45f).coerceIn(0f, 0.45f) }
+            .graphicsLayer { alpha = (morph() * 0.80f).coerceIn(0f, 0.80f) }
             .background(Color(0xFF10131F))
     )
     Column(
@@ -1565,7 +1670,9 @@ private fun NotificationCenter(
             .padding(horizontal = 20.dp, vertical = 12.dp)
             .graphicsLayer {
                 val v = morph()
-                alpha = v.coerceIn(0f, 1f)
+                // Entra so depois que a home ja sumiu: sem dois
+                // relogios sobrepostos durante a morfagem.
+                alpha = ((v - 0.30f) * 1.9f).coerceIn(0f, 1f)
                 scaleY = 0.96f + 0.04f * v
                 translationY = (1f - v) * -36f
                 transformOrigin = TransformOrigin(0.5f, 0f)
