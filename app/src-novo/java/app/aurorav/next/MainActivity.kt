@@ -14,7 +14,13 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path as AndroidPath
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Color as AndroidColor
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.app.ActivityManager
@@ -24,6 +30,9 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationManagerCompat
 import android.location.LocationManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
@@ -44,6 +53,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -132,6 +142,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect as ComposeRect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -165,6 +177,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class AppEntry(val label: String, val norm: String, val pkg: String, val cls: String, val icon: ImageBitmap?) {
     val key: String get() = "$pkg/$cls"
@@ -194,6 +208,7 @@ private object AuroraPerf {
     var darkSheet = false // modo tela inteira (0.7.0)
     var appFont = 18f // fonte de favoritos/apps em sp (0.7.0)
     var glassShine = true // brilho vivo do vidro (0.7.0)
+    var glassSounds = false // sons de vidro (1.0.0), desligados por padrao
     val motionOff: Boolean get() = reduced || reduceMotion || elastic == 0
 }
 
@@ -205,6 +220,54 @@ private fun rememberHapticTick(): () -> Unit {
         if (AuroraPerf.haptics) try {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         } catch (_: Exception) { }
+    }
+}
+
+/**
+ * Sons de vidro (1.0.0): tilintar curto sintetizado na hora (senoides
+ * com harmonicos e decaimento exponencial), sem nenhum asset. So toca
+ * com o toggle ligado; abrir sobe o tom, fechar desce.
+ */
+private object GlassSound {
+    fun play(open: Boolean) {
+        if (!AuroraPerf.glassSounds) return
+        try {
+            val sampleRate = 22050
+            val count = sampleRate * 220 / 1000
+            val samples = ShortArray(count)
+            val f1 = if (open) 1567.98 else 1174.66
+            for (i in 0 until count) {
+                val t = i.toDouble() / sampleRate
+                val env = kotlin.math.exp(-t * 18.0)
+                val v = (kotlin.math.sin(2.0 * Math.PI * f1 * t) * 0.55 +
+                    kotlin.math.sin(2.0 * Math.PI * f1 * 2.0 * t) * 0.28 +
+                    kotlin.math.sin(2.0 * Math.PI * f1 * 2.99 * t) * 0.14) * env
+                samples[i] = (v * 9000.0).toInt().coerceIn(-32768, 32767).toShort()
+            }
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(count * 2)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+            track.write(samples, 0, count)
+            track.play()
+            Thread {
+                try { Thread.sleep(350) } catch (_: Exception) { }
+                try { track.release() } catch (_: Exception) { }
+            }.start()
+        } catch (_: Throwable) { }
     }
 }
 
@@ -607,6 +670,119 @@ private fun saveGlassPhoto(context: Context, uri: Uri): Boolean = try {
     true
 } catch (_: Throwable) { false }
 
+/**
+ * Papel de parede proprio do Aurora V (1.0.0): amanhecer desenhado em
+ * codigo -- ceu em gradiente, estrelas apagando, sol nascendo, arco de
+ * vidro fino e o V luminoso. Sem asset, gerado uma vez ao aplicar.
+ */
+private fun createAuroraWallpaperBitmap(width: Int = 1080, height: Int = 1920): Bitmap {
+    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val w = width.toFloat()
+    val h = height.toFloat()
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    // Ceu do amanhecer.
+    paint.shader = LinearGradient(
+        0f, 0f, 0f, h,
+        intArrayOf(
+            AndroidColor.rgb(11, 16, 32),
+            AndroidColor.rgb(43, 42, 74),
+            AndroidColor.rgb(122, 74, 99),
+            AndroidColor.rgb(201, 111, 123),
+            AndroidColor.rgb(232, 168, 124),
+            AndroidColor.rgb(242, 196, 109),
+        ),
+        floatArrayOf(0f, 0.38f, 0.58f, 0.74f, 0.88f, 1f),
+        Shader.TileMode.CLAMP,
+    )
+    canvas.drawRect(0f, 0f, w, h, paint)
+    paint.shader = null
+    // Estrelas deterministas na metade de cima.
+    paint.style = Paint.Style.FILL
+    for (i in 0 until 110) {
+        val rx = kotlin.math.abs(kotlin.math.sin(i * 12.9898) * 43758.5453) % 1.0
+        val ry = kotlin.math.abs(kotlin.math.sin(i * 78.233) * 12543.123) % 1.0
+        val alpha = (140 * (1.0 - ry)).toInt().coerceIn(20, 140)
+        paint.color = AndroidColor.argb(alpha, 255, 250, 235)
+        canvas.drawCircle(
+            (rx * w).toFloat(), (ry * h * 0.5).toFloat(),
+            if (i % 7 == 0) 2.6f else 1.6f, paint,
+        )
+    }
+    // Sol nascendo: halo radial + nucleo.
+    val sunX = w * 0.5f
+    val sunY = h * 0.72f
+    paint.shader = RadialGradient(
+        sunX, sunY, w * 0.46f,
+        intArrayOf(
+            AndroidColor.argb(200, 255, 224, 160),
+            AndroidColor.argb(90, 242, 196, 109),
+            AndroidColor.argb(0, 242, 196, 109),
+        ),
+        floatArrayOf(0f, 0.45f, 1f),
+        Shader.TileMode.CLAMP,
+    )
+    canvas.drawCircle(sunX, sunY, w * 0.46f, paint)
+    paint.shader = RadialGradient(
+        sunX, sunY, w * 0.13f,
+        intArrayOf(
+            AndroidColor.rgb(255, 246, 220),
+            AndroidColor.rgb(242, 196, 109),
+        ),
+        null,
+        Shader.TileMode.CLAMP,
+    )
+    canvas.drawCircle(sunX, sunY, w * 0.13f, paint)
+    paint.shader = null
+    // Arco de vidro fino (a janela).
+    paint.style = Paint.Style.STROKE
+    paint.strokeCap = Paint.Cap.ROUND
+    fun arch(inset: Float, alpha: Int, stroke: Float) {
+        val path = AndroidPath()
+        val left = w * 0.20f + inset
+        val right = w * 0.80f - inset
+        path.moveTo(left, h * 0.88f)
+        path.lineTo(left, h * 0.42f)
+        path.arcTo(RectF(left, h * 0.14f + inset, right, h * 0.70f), 180f, 180f)
+        path.lineTo(right, h * 0.88f)
+        paint.color = AndroidColor.argb(alpha, 255, 255, 255)
+        paint.strokeWidth = stroke
+        canvas.drawPath(path, paint)
+    }
+    arch(0f, 210, 6f)
+    arch(18f, 90, 3f)
+    // V luminoso de vidro.
+    val vPath = AndroidPath()
+    vPath.moveTo(w * 0.34f, h * 0.50f)
+    vPath.lineTo(w * 0.50f, h * 0.80f)
+    vPath.lineTo(w * 0.66f, h * 0.50f)
+    paint.color = AndroidColor.argb(235, 255, 232, 180)
+    paint.strokeWidth = 11f
+    paint.strokeJoin = Paint.Join.ROUND
+    canvas.drawPath(vPath, paint)
+    paint.color = AndroidColor.argb(110, 255, 255, 255)
+    paint.strokeWidth = 4f
+    canvas.drawPath(vPath, paint)
+    // Reflexo fino na base.
+    paint.color = AndroidColor.argb(70, 255, 255, 255)
+    paint.strokeWidth = 3f
+    canvas.drawLine(w * 0.28f, h * 0.90f, w * 0.72f, h * 0.90f, paint)
+    return bmp
+}
+
+/**
+ * Aplica o papel de parede aurora e guarda a mesma imagem como foto do
+ * vidro, pra o backdrop desfocado combinar com o fundo nitido.
+ */
+private fun applyAuroraWallpaper(context: Context): Boolean = try {
+    val bmp = createAuroraWallpaperBitmap()
+    FileOutputStream(glassPhotoFile(context)).use { out ->
+        bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+    }
+    WallpaperManager.getInstance(context).setBitmap(bmp)
+    true
+} catch (_: Throwable) { false }
+
 private fun decodeSampled(file: File, maxDim: Int): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.absolutePath, bounds)
@@ -890,6 +1066,62 @@ private class FavoritesStore(context: Context) {
                         ?.filter { it.isNotBlank() } ?: emptyList(),
                 )
             } ?: emptyList()
+    /**
+     * Backup completo (1.0.0): todas as preferencias (configuracoes,
+     * favoritos e modos, pastas, ocultos, renomes, contagens) em JSON.
+     * O arquivo so existe onde o usuario escolher no seletor.
+     */
+    fun exportJson(): String {
+        val prefsObj = JSONObject()
+        for ((key, value) in prefs.all) {
+            when (value) {
+                is String, is Boolean, is Int, is Float, is Long ->
+                    prefsObj.put(key, value)
+                is Set<*> ->
+                    prefsObj.put(key, JSONArray(value.map { it.toString() }))
+            }
+        }
+        return JSONObject()
+            .put("aurora_v_backup", 1)
+            .put("app", "Aurora V")
+            .put("version", "1.0.0")
+            .put("exported_at", System.currentTimeMillis())
+            .put("prefs", prefsObj)
+            .toString(2)
+    }
+
+    /** Restaura um backup exportado; false se o arquivo nao for um. */
+    fun importJson(text: String): Boolean = try {
+        val root = JSONObject(text)
+        if (root.optInt("aurora_v_backup", 0) != 1) {
+            false
+        } else {
+            val obj = root.optJSONObject("prefs")
+            if (obj == null) {
+                false
+            } else {
+                val editor = prefs.edit().clear()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    when (val v = obj.opt(key)) {
+                        is String -> editor.putString(key, v)
+                        is Boolean -> editor.putBoolean(key, v)
+                        is Int -> editor.putInt(key, v)
+                        is Long -> editor.putLong(key, v)
+                        // Float exportado volta como Double no JSON.
+                        is Double -> editor.putFloat(key, v.toFloat())
+                        is JSONArray -> editor.putStringSet(
+                            key,
+                            (0 until v.length()).map { v.optString(it) }.toSet(),
+                        )
+                    }
+                }
+                editor.commit()
+            }
+        }
+    } catch (_: Throwable) { false }
+
     fun saveFolders(folders: List<Folder>) {
         prefs.edit().putString(
             "folders",
@@ -929,7 +1161,7 @@ private enum class DayMode(val slot: String, val label: String, val greeting: St
 
 /** Modo vigente: o de inicio mais recente ate agora (com volta da meia-noite). */
 private fun dayModeAt(nowMinutes: Int, starts: Map<DayMode, Int>): DayMode {
-    val ordered = DayMode.values().sortedBy { starts[it] ?: 0 }
+    val ordered = DayMode.entries.sortedBy { starts[it] ?: 0 }
     var current = ordered.last()
     for (mode in ordered) {
         if (nowMinutes >= (starts[mode] ?: 0)) current = mode
@@ -1189,6 +1421,13 @@ private fun AuroraHome() {
     var favoritesLoaded by remember { mutableStateOf(false) }
     var favDragActive by remember { mutableStateOf(false) }
     var renameApp by remember { mutableStateOf<AppEntry?>(null) }
+    // 1.0.0: sons de vidro, abertura, backup e papel de parede aurora.
+    var glassSoundsOn by remember { mutableStateOf(store0.bool("glass_sounds", false)) }
+    var showOnboarding by remember {
+        mutableStateOf(!store0.bool("onboarding_done", false))
+    }
+    var backupMessage by remember { mutableStateOf<String?>(null) }
+    var wallpaperDone by remember { mutableStateOf(false) }
     fun modeStartsMap(): Map<DayMode, Int> = mapOf(
         DayMode.MANHA to modeStartManha,
         DayMode.TRABALHO to modeStartTrabalho,
@@ -1201,13 +1440,17 @@ private fun AuroraHome() {
             modeStartsMap(),
         )
     }
-    LaunchedEffect(glassVeil, elastic, reduceMotion, hapticsOn, appFont, glassShine) {
+    LaunchedEffect(
+        glassVeil, elastic, reduceMotion, hapticsOn, appFont, glassShine,
+        glassSoundsOn,
+    ) {
         AuroraPerf.glassVeil = glassVeil
         AuroraPerf.elastic = elastic
         AuroraPerf.reduceMotion = reduceMotion
         AuroraPerf.haptics = hapticsOn
         AuroraPerf.appFont = appFont
         AuroraPerf.glassShine = glassShine
+        AuroraPerf.glassSounds = glassSoundsOn
     }
     var selectedLetter by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
@@ -1259,6 +1502,49 @@ private fun AuroraHome() {
     val searchPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { permTick++ }
+    // Backup (1.0.0): arquivo escolhido pelo usuario, JSON completo.
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        val out = context.contentResolver.openOutputStream(uri)
+                            ?: return@withContext false
+                        out.use {
+                            it.write(store0.exportJson().toByteArray(Charsets.UTF_8))
+                        }
+                        true
+                    } catch (_: Throwable) { false }
+                }
+                backupMessage = if (ok) "Backup exportado."
+                    else "Não consegui exportar o backup."
+            }
+        }
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        val text = context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader()?.readText()
+                            ?: return@withContext false
+                        store0.importJson(text)
+                    } catch (_: Throwable) { false }
+                }
+                if (ok) {
+                    // Recarrega tudo do zero com o backup restaurado.
+                    (context as? Activity)?.recreate()
+                } else {
+                    backupMessage = "Não consegui ler esse backup."
+                }
+            }
+        }
+    }
     LaunchedEffect(query, permTick) {
         if (query.isBlank()) {
             contactHits = emptyList(); eventHits = emptyList()
@@ -1299,7 +1585,7 @@ private fun AuroraHome() {
         autoFocusSearch = focusSearch && searchKeyboard
         notifMode = false
         openFolderId = null
-        if (!appsMode) tick()
+        if (!appsMode) { tick(); GlassSound.play(true) }
         appsMode = true
         animateDrawer(true)
     }
@@ -1309,12 +1595,14 @@ private fun AuroraHome() {
         appsMode = false
         animateDrawer(false)
         openFolderId = null
-        if (!notifMode) tick()
+        if (!notifMode) { tick(); GlassSound.play(true) }
         notifMode = true
     }
     fun closeApps(withTick: Boolean = true) {
         keyboard?.hide()
-        if (withTick && (appsMode || morph.value > 0.02f)) tick()
+        if (withTick && (appsMode || morph.value > 0.02f)) {
+            tick(); GlassSound.play(false)
+        }
         appsMode = false
         animateDrawer(false)
     }
@@ -1427,7 +1715,7 @@ private fun AuroraHome() {
         favorites.remove(app.key)
         // Tambem sai dos conjuntos dos outros modos.
         val store = FavoritesStore(context)
-        DayMode.values().forEach { mode ->
+        DayMode.entries.forEach { mode ->
             store.loadFavoritesSlot(mode.slot)?.let { keys ->
                 if (app.key in keys) {
                     store.saveFavoritesSlot(mode.slot, keys - app.key)
@@ -1534,16 +1822,28 @@ private fun AuroraHome() {
         persistAll()
         tick()
     }
+    fun finishOnboarding() {
+        store0.saveBool("onboarding_done", true)
+        showOnboarding = false
+        GlassSound.play(true)
+    }
     // Folha escura so na home/apps/notificacoes; configuracoes, popup e
     // pasta mantem vidro claro com texto escuro.
     AuroraPerf.darkSheet = layoutFull && !showSettings && popup == null &&
         openFolderId == null && folderMenu == null && renameFolder == null &&
-        renameApp == null
+        renameApp == null && !showOnboarding
+    BackHandler(enabled = showOnboarding) { finishOnboarding() }
     BackHandler(enabled = popup != null) { popup = null }
-    BackHandler(enabled = openFolderId != null) { tick(); openFolderId = null }
+    BackHandler(enabled = openFolderId != null) {
+        tick(); GlassSound.play(false); openFolderId = null
+    }
     BackHandler(enabled = appsMode) { closeApps() }
-    BackHandler(enabled = notifMode) { tick(); notifMode = false }
-    BackHandler(enabled = showSettings) { showSettings = false }
+    BackHandler(enabled = notifMode) {
+        tick(); GlassSound.play(false); notifMode = false
+    }
+    BackHandler(enabled = showSettings) {
+        GlassSound.play(false); showSettings = false
+    }
 
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) { loadApps(context) }
@@ -1558,7 +1858,7 @@ private fun AuroraHome() {
             store.save(favorites)
             if (dayModesOn) {
                 // Todos os modos nascem com o mesmo conjunto inicial.
-                DayMode.values().forEach {
+                DayMode.entries.forEach {
                     store.saveFavoritesSlot(it.slot, favorites)
                 }
                 loadedMode = currentModeNow()
@@ -1582,7 +1882,7 @@ private fun AuroraHome() {
                     }
                     favorites.clear(); favorites.addAll(valid)
                 } else {
-                    DayMode.values().forEach {
+                    DayMode.entries.forEach {
                         store.saveFavoritesSlot(it.slot, favorites)
                     }
                 }
@@ -1849,7 +2149,9 @@ private fun AuroraHome() {
                                     )
                                 } catch (_: Exception) { }
                             },
-                            onLongPressClock = { showSettings = true },
+                            onLongPressClock = {
+                                GlassSound.play(true); showSettings = true
+                            },
                             onTapDate = {
                                 permLauncher.launch(
                                     arrayOf(
@@ -1936,7 +2238,7 @@ private fun AuroraHome() {
                             },
                             onDragActive = { favDragActive = it },
                             onOpenFolder = { f ->
-                                tick()
+                                tick(); GlassSound.play(true)
                                 appsMode = false
                                 notifMode = false
                                 openFolderId = f.id
@@ -2067,7 +2369,7 @@ private fun AuroraHome() {
                 now = now,
                 morph = { notifMorph.value },
                 backdrop = backdrop,
-                onClose = { tick(); notifMode = false },
+                onClose = { tick(); GlassSound.play(false); notifMode = false },
             )
         }
 
@@ -2082,7 +2384,7 @@ private fun AuroraHome() {
                         .mapNotNull { k -> displayApps.firstOrNull { it.key == k } },
                     morph = { folderMorph.value },
                     backdrop = backdrop,
-                    onClose = { tick(); openFolderId = null },
+                    onClose = { tick(); GlassSound.play(false); openFolderId = null },
                     onOpenApp = { app ->
                         tick()
                         openFolderId = null
@@ -2132,7 +2434,7 @@ private fun AuroraHome() {
                     .clip(RoundedCornerShape(19.dp))
                     .background(Color.White.copy(alpha = 0.22f))
                     .border(1.dp, Color.White.copy(alpha = 0.70f), RoundedCornerShape(19.dp))
-                    .clickable { showSettings = true },
+                    .clickable { GlassSound.play(true); showSettings = true },
                 contentAlignment = Alignment.Center,
             ) { Text("\u2699", color = Ink, fontSize = 17.sp) }
         }
@@ -2219,7 +2521,36 @@ private fun AuroraHome() {
                 hiddenApps = apps.filter { it.key in hiddenKeys }
                     .sortedBy { it.norm },
                 onRestoreHidden = { restoreHidden(it) },
-                onClose = { showSettings = false },
+                glassSoundsOn = glassSoundsOn,
+                onGlassSounds = {
+                    glassSoundsOn = it; store0.saveBool("glass_sounds", it)
+                    AuroraPerf.glassSounds = it
+                    if (it) GlassSound.play(true)
+                },
+                wallpaperDone = wallpaperDone,
+                onApplyAuroraWallpaper = {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            applyAuroraWallpaper(context)
+                        }
+                        wallpaperDone = ok
+                        if (ok) backdropTick++
+                    }
+                },
+                backupMessage = backupMessage,
+                onExportBackup = {
+                    exportBackupLauncher.launch("aurora-v-backup.json")
+                },
+                onImportBackup = {
+                    importBackupLauncher.launch(
+                        arrayOf("application/json", "text/plain", "*/*")
+                    )
+                },
+                onReplayOnboarding = {
+                    showSettings = false
+                    showOnboarding = true
+                },
+                onClose = { GlassSound.play(false); showSettings = false },
             )
         }
 
@@ -2266,6 +2597,15 @@ private fun AuroraHome() {
                     popup = null
                     if (fid != null) removeFromFolder(state.app, fid)
                 },
+            )
+        }
+
+        // Abertura do amanhecer (1.0.0): superficie exclusiva, so na
+        // primeira vez (ou ao rever pelas configuracoes).
+        if (showOnboarding) {
+            DawnOnboarding(
+                reducedMotion = reduceMotion,
+                onFinish = { finishOnboarding() },
             )
         }
     }
@@ -3844,7 +4184,9 @@ private fun AppPopup(
     }
     val p = remember { Animatable(0f) }
     val tick = rememberHapticTick()
-    LaunchedEffect(Unit) { tick(); p.animateTo(1f, glassSpring()) }
+    LaunchedEffect(Unit) {
+        tick(); GlassSound.play(true); p.animateTo(1f, glassSpring())
+    }
     val popupWpx = with(density) { 300.dp.toPx() }
     val xPx = (state.anchor.x - popupWpx / 2)
         .coerceIn(with(density) { 16.dp.toPx() }, screenWpx - popupWpx - with(density) { 16.dp.toPx() })
@@ -3970,6 +4312,203 @@ private fun AppPopup(
     }
 }
 
+/** Alpha de uma fase da abertura: entra, fica, sai (1.0.0). */
+private fun phaseAlpha(p: Float, inStart: Float, inEnd: Float, outStart: Float, outEnd: Float): Float =
+    when {
+        p < inStart -> 0f
+        p < inEnd -> (p - inStart) / (inEnd - inStart).coerceAtLeast(0.001f)
+        p < outStart -> 1f
+        p < outEnd -> 1f - (p - outStart) / (outEnd - outStart).coerceAtLeast(0.001f)
+        else -> 0f
+    }.coerceIn(0f, 1f)
+
+/**
+ * Abertura do amanhecer (1.0.0), so na primeira vez: arco de vidro
+ * fino, sol nascendo atras dele, as duas frases e a marca com o botao
+ * "Abrir minha janela". Canvas leve (~6 s, um unico progresso lido na
+ * fase de desenho), pulavel, e reduzida com reduzir movimento.
+ * Tocar na tela acelera pro final.
+ */
+@Composable
+private fun DawnOnboarding(reducedMotion: Boolean, onFinish: () -> Unit) {
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var showButton by remember { mutableStateOf(false) }
+    val fast = reducedMotion || AuroraPerf.motionOff
+    LaunchedEffect(Unit) {
+        if (fast) {
+            progress.animateTo(1f, tween(durationMillis = 500))
+            showButton = true
+        } else {
+            launch {
+                delay(4600)
+                showButton = true
+            }
+            progress.animateTo(1f, tween(durationMillis = 6000, easing = LinearEasing))
+        }
+    }
+    Box(
+        Modifier.fillMaxSize()
+            .background(Color(0xFF0B1020))
+            .clickable {
+                if (progress.value < 1f) {
+                    showButton = true
+                    scope.launch {
+                        progress.animateTo(1f, tween(durationMillis = 400))
+                    }
+                }
+            }
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val p = progress.value
+            val w = size.width
+            val h = size.height
+            // Ceu clareando com o progresso.
+            drawRect(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF0B1020),
+                        Color(0xFF2B2A4A),
+                        Color(0xFF7A4A63).copy(alpha = 0.35f + 0.65f * p),
+                        Color(0xFFC96F7B).copy(alpha = 0.25f + 0.75f * p),
+                        Color(0xFFF2C46D).copy(alpha = 0.20f + 0.80f * p),
+                    )
+                )
+            )
+            // Estrelas apagando.
+            if (p < 0.85f) {
+                for (i in 0 until 70) {
+                    val rx = kotlin.math.abs(kotlin.math.sin(i * 12.9898) * 43758.5453) % 1.0
+                    val ry = kotlin.math.abs(kotlin.math.sin(i * 78.233) * 12543.123) % 1.0
+                    drawCircle(
+                        color = Color.White.copy(
+                            alpha = (0.55f * (1f - p) * (1.0 - ry)).toFloat()
+                                .coerceIn(0f, 0.6f)
+                        ),
+                        radius = if (i % 7 == 0) 2.4f else 1.5f,
+                        center = Offset((rx * w).toFloat(), (ry * h * 0.5).toFloat()),
+                    )
+                }
+            }
+            // Sol nascendo atras do arco.
+            val sunY = h * (0.86f - 0.20f * p)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFFFE0A0).copy(alpha = 0.85f),
+                        Color(0xFFF2C46D).copy(alpha = 0.35f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(w * 0.5f, sunY),
+                    radius = w * 0.46f,
+                ),
+                radius = w * 0.46f,
+                center = Offset(w * 0.5f, sunY),
+            )
+            drawCircle(
+                color = Color(0xFFFFF2D8),
+                radius = w * 0.115f,
+                center = Offset(w * 0.5f, sunY),
+            )
+            // Arco de vidro fino + V luminoso, surgindo com o sol.
+            val archAlpha = (0.25f + 0.75f * p).coerceIn(0f, 1f)
+            val arch = Path().apply {
+                moveTo(w * 0.20f, h * 0.88f)
+                lineTo(w * 0.20f, h * 0.42f)
+                arcTo(
+                    ComposeRect(w * 0.20f, h * 0.14f, w * 0.80f, h * 0.70f),
+                    180f, 180f, false,
+                )
+                lineTo(w * 0.80f, h * 0.88f)
+            }
+            drawPath(
+                arch,
+                color = Color.White.copy(alpha = 0.85f * archAlpha),
+                style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
+            )
+            val v = Path().apply {
+                moveTo(w * 0.34f, h * 0.50f)
+                lineTo(w * 0.50f, h * 0.80f)
+                lineTo(w * 0.66f, h * 0.50f)
+            }
+            drawPath(
+                v,
+                color = Color(0xFFFFE8B4).copy(alpha = 0.95f * archAlpha),
+                style = Stroke(
+                    width = 4.dp.toPx(), cap = StrokeCap.Round,
+                ),
+            )
+        }
+        // Pular, sempre disponivel.
+        TextButton(
+            onClick = onFinish,
+            modifier = Modifier.align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        ) { Text("Pular", color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp) }
+        // Frases e marca, em fases sobre o mesmo progresso.
+        Box(
+            Modifier.align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 32.dp, vertical = 56.dp)
+                .fillMaxWidth()
+                .height(210.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                "Toda manhã, você abre um vidro.",
+                color = Color.White, fontSize = 24.sp,
+                fontWeight = FontWeight.Light, textAlign = TextAlign.Center,
+                modifier = Modifier.graphicsLayer {
+                    alpha = phaseAlpha(progress.value, 0.02f, 0.12f, 0.30f, 0.40f)
+                },
+            )
+            Text(
+                "Que tal ver o amanhecer através dele?",
+                color = Color.White, fontSize = 24.sp,
+                fontWeight = FontWeight.Light, textAlign = TextAlign.Center,
+                modifier = Modifier.graphicsLayer {
+                    alpha = phaseAlpha(progress.value, 0.40f, 0.50f, 0.62f, 0.72f)
+                },
+            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer {
+                    alpha = phaseAlpha(progress.value, 0.72f, 0.86f, 2f, 3f)
+                },
+            ) {
+                Text(
+                    "AURORA V", color = Color.White, fontSize = 34.sp,
+                    fontWeight = FontWeight.Light, letterSpacing = 8.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "O amanhecer, através do vidro.",
+                    color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(24.dp))
+                Box(
+                    Modifier.clip(RoundedCornerShape(24.dp))
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(
+                            1.dp, Color.White.copy(alpha = 0.65f),
+                            RoundedCornerShape(24.dp),
+                        )
+                        .clickable(enabled = showButton) { onFinish() }
+                        .padding(horizontal = 26.dp, vertical = 13.dp),
+                ) {
+                    Text(
+                        "Abrir minha janela", color = Color.White,
+                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /**
  * Area de configuracao (0.6.0) -- minimalista de proposito: categorias
  * como cards de vidro espacados, muito respiro, so o essencial em cada
@@ -4010,6 +4549,11 @@ private fun SettingsSurface(
     mostUsedOn: Boolean = true, onMostUsed: (Boolean) -> Unit = {},
     hiddenApps: List<AppEntry> = emptyList(),
     onRestoreHidden: (String) -> Unit = {},
+    glassSoundsOn: Boolean = false, onGlassSounds: (Boolean) -> Unit = {},
+    wallpaperDone: Boolean = false, onApplyAuroraWallpaper: () -> Unit = {},
+    backupMessage: String? = null,
+    onExportBackup: () -> Unit = {}, onImportBackup: () -> Unit = {},
+    onReplayOnboarding: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
@@ -4068,7 +4612,7 @@ private fun SettingsSurface(
             Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            if (visible("Aparência", "vidro foto altura mão esquerda direita transparência layout tela inteira fonte tamanho brilho")) {
+            if (visible("Aparência", "vidro foto papel parede aurora amanhecer altura mão esquerda direita transparência layout tela inteira fonte tamanho brilho")) {
                 item(key = "aparencia") {
                     SettingsCard("Aparência", backdrop) {
                         SettingsSegmented(
@@ -4086,6 +4630,14 @@ private fun SettingsSurface(
                             onPickPhoto,
                         )
                         if (hasPhoto) SettingsAction("Remover foto do vidro", onRemovePhoto)
+                        SettingsAction(
+                            if (wallpaperDone) {
+                                "Papel de parede Aurora aplicado ✓"
+                            } else {
+                                "Usar papel de parede Aurora V"
+                            },
+                            onApplyAuroraWallpaper,
+                        )
                         if (!layoutFull) SettingsSlider("Altura dos cards", cardHeightPct, 0.60f..0.92f, onCardHeight)
                         SettingsSegmented(
                             "Mão do polegar",
@@ -4211,7 +4763,7 @@ private fun SettingsSurface(
                     }
                 }
             }
-            if (visible("Animações", "elástico movimento háptica vibração brilho vidro")) {
+            if (visible("Animações", "elástico movimento háptica vibração brilho vidro sons som")) {
                 item(key = "animacoes") {
                     SettingsCard("Animações", backdrop) {
                         SettingsSegmented(
@@ -4222,22 +4774,45 @@ private fun SettingsSurface(
                         SettingsToggle("Brilho do vidro", glassShine, onGlassShine)
                         SettingsToggle("Reduzir movimento", reduceMotion, onReduceMotion)
                         SettingsToggle("Háptica", hapticsOn, onHaptics)
+                        SettingsToggle("Sons de vidro", glassSoundsOn, onGlassSounds)
                     }
                 }
             }
-            if (visible("Sobre", "sobre versão créditos aurora")) {
+            if (visible("Dados", "dados backup exportar importar restaurar arquivo json")) {
+                item(key = "dados") {
+                    SettingsCard("Dados", backdrop) {
+                        Text(
+                            "Um arquivo JSON com configurações, favoritos, " +
+                                "pastas, ocultos, renomes e modos do dia. " +
+                                "Nada sai do aparelho sem você escolher o arquivo.",
+                            color = InkSoft, fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                        SettingsAction("Exportar backup", onExportBackup)
+                        SettingsAction("Importar backup", onImportBackup)
+                        if (backupMessage != null) {
+                            Text(
+                                backupMessage, color = Accent, fontSize = 13.sp,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            if (visible("Sobre", "sobre versão créditos aurora abertura amanhecer")) {
                 item(key = "sobre") {
                     SettingsCard("Sobre", backdrop) {
                         Text("Aurora V", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(4.dp))
                         Text("O amanhecer, através do vidro.", color = InkSoft, fontSize = 14.sp)
-                        Text("Versão 0.9.0", color = InkSoft, fontSize = 13.sp)
+                        Text("Versão 1.0.0", color = InkSoft, fontSize = 13.sp)
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "Launcher feito do zero, leve e privado: " +
                                 "nada sai do seu aparelho.",
                             color = InkSoft, fontSize = 13.sp,
                         )
+                        SettingsAction("Ver abertura de novo", onReplayOnboarding)
                     }
                 }
             }
