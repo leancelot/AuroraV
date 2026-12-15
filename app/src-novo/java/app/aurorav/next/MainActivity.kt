@@ -98,6 +98,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -106,6 +107,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
@@ -162,6 +164,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class AppEntry(val label: String, val norm: String, val pkg: String, val cls: String, val icon: ImageBitmap?) {
     val key: String get() = "$pkg/$cls"
@@ -826,6 +829,55 @@ private class FavoritesStore(context: Context) {
     fun saveFloat(key: String, v: Float) { prefs.edit().putFloat(key, v).apply() }
     fun int(key: String, def: Int) = prefs.getInt(key, def)
     fun saveInt(key: String, v: Int) { prefs.edit().putInt(key, v).apply() }
+    fun string(key: String, def: String? = null): String? = prefs.getString(key, def)
+    fun saveString(key: String, v: String) { prefs.edit().putString(key, v).apply() }
+    fun has(key: String): Boolean = prefs.contains(key)
+
+    // Favoritos por modo do dia (0.9.0): um conjunto por modo,
+    // "favorites_manha" / "favorites_trabalho" / "favorites_noite".
+    fun loadFavoritesSlot(slot: String): List<String>? =
+        prefs.getString(slot, null)?.split("\n")?.filter { it.isNotBlank() }
+    fun saveFavoritesSlot(slot: String, keys: List<String>) {
+        prefs.edit().putString(slot, keys.joinToString("\n")).apply()
+    }
+    // Apps ocultos (0.9.0): somem da lista e da busca.
+    fun loadHidden(): Set<String> =
+        prefs.getString("hidden_apps", null)?.split("\n")
+            ?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+    fun saveHidden(keys: Set<String>) {
+        prefs.edit().putString("hidden_apps", keys.joinToString("\n")).apply()
+    }
+    // Nomes personalizados (0.9.0): "chave\tnome" por linha.
+    fun loadRenames(): Map<String, String> =
+        prefs.getString("renames", null)?.split("\n")
+            ?.mapNotNull { line ->
+                val tab = line.indexOf('\t')
+                if (tab <= 0) null else line.substring(0, tab) to line.substring(tab + 1)
+            }?.filter { it.second.isNotBlank() }?.toMap() ?: emptyMap()
+    fun saveRenames(renames: Map<String, String>) {
+        prefs.edit().putString(
+            "renames",
+            renames.entries.joinToString("\n") { (k, v) ->
+                k + "\t" + v.replace("\t", " ").replace("\n", " ")
+            },
+        ).apply()
+    }
+    // Contagem de aberturas no aparelho (0.9.0), so local.
+    fun loadLaunchCounts(): Map<String, Int> =
+        prefs.getString("launch_counts", null)?.split("\n")
+            ?.mapNotNull { line ->
+                val tab = line.lastIndexOf('\t')
+                if (tab <= 0) null else {
+                    val n = line.substring(tab + 1).toIntOrNull()
+                    if (n == null || n <= 0) null else line.substring(0, tab) to n
+                }
+            }?.toMap() ?: emptyMap()
+    fun saveLaunchCounts(counts: Map<String, Int>) {
+        prefs.edit().putString(
+            "launch_counts",
+            counts.entries.joinToString("\n") { (k, v) -> k + "\t" + v },
+        ).apply()
+    }
     // Pastas persistidas: uma por linha "id|nome|chave1,chave2".
     fun loadFolders(): List<Folder> =
         prefs.getString("folders", null)?.split("\n")?.filter { it.isNotBlank() }
@@ -863,6 +915,30 @@ private data class PopupState(
     val anchor: Offset,
     val fromFolderId: String? = null,
 )
+
+/**
+ * Modos do dia (0.9.0): manha / trabalho / noite por horario de inicio
+ * configuravel. Cada modo tem seu conjunto de favoritos persistido e o
+ * card Hoje mostra o modo de forma discreta. Tudo local, desligavel.
+ */
+private enum class DayMode(val slot: String, val label: String, val greeting: String) {
+    MANHA("favorites_manha", "Manhã", "Bom dia — comece leve."),
+    TRABALHO("favorites_trabalho", "Trabalho", "Hora de focar."),
+    NOITE("favorites_noite", "Noite", "Boa noite — desacelere."),
+}
+
+/** Modo vigente: o de inicio mais recente ate agora (com volta da meia-noite). */
+private fun dayModeAt(nowMinutes: Int, starts: Map<DayMode, Int>): DayMode {
+    val ordered = DayMode.values().sortedBy { starts[it] ?: 0 }
+    var current = ordered.last()
+    for (mode in ordered) {
+        if (nowMinutes >= (starts[mode] ?: 0)) current = mode
+    }
+    return current
+}
+
+private fun minutesToText(minutes: Int): String =
+    "%02d:%02d".format((minutes / 60) % 24, minutes % 60)
 
 private data class NextEvent(val title: String, val begin: Long)
 
@@ -1099,6 +1175,32 @@ private fun AuroraHome() {
     var elastic by remember { mutableStateOf(store0.int("elastic", 1).coerceIn(0, 2)) }
     var reduceMotion by remember { mutableStateOf(store0.bool("reduce_motion", false)) }
     var hapticsOn by remember { mutableStateOf(store0.bool("haptics_on", true)) }
+    // 0.9.0: modos do dia, mais usados, ocultos e renomes (tudo local).
+    var dayModesOn by remember { mutableStateOf(store0.bool("day_modes_on", true)) }
+    var modeStartManha by remember { mutableStateOf(store0.int("mode_start_manha", 6 * 60).coerceIn(0, 1439)) }
+    var modeStartTrabalho by remember { mutableStateOf(store0.int("mode_start_trabalho", 9 * 60).coerceIn(0, 1439)) }
+    var modeStartNoite by remember { mutableStateOf(store0.int("mode_start_noite", 18 * 60).coerceIn(0, 1439)) }
+    var mostUsedOn by remember { mutableStateOf(store0.bool("most_used_on", true)) }
+    var hiddenKeys by remember { mutableStateOf(store0.loadHidden()) }
+    var renames by remember { mutableStateOf(store0.loadRenames()) }
+    var launchCounts by remember { mutableStateOf(store0.loadLaunchCounts()) }
+    // De qual modo o conjunto visivel de favoritos foi carregado.
+    var loadedMode by remember { mutableStateOf<DayMode?>(null) }
+    var favoritesLoaded by remember { mutableStateOf(false) }
+    var favDragActive by remember { mutableStateOf(false) }
+    var renameApp by remember { mutableStateOf<AppEntry?>(null) }
+    fun modeStartsMap(): Map<DayMode, Int> = mapOf(
+        DayMode.MANHA to modeStartManha,
+        DayMode.TRABALHO to modeStartTrabalho,
+        DayMode.NOITE to modeStartNoite,
+    )
+    fun currentModeNow(): DayMode {
+        val cal = Calendar.getInstance()
+        return dayModeAt(
+            cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE),
+            modeStartsMap(),
+        )
+    }
     LaunchedEffect(glassVeil, elastic, reduceMotion, hapticsOn, appFont, glassShine) {
         AuroraPerf.glassVeil = glassVeil
         AuroraPerf.elastic = elastic
@@ -1272,7 +1374,93 @@ private fun AuroraHome() {
     fun persistAll() {
         val store = FavoritesStore(context)
         store.save(favorites)
+        // Espelha no conjunto do modo carregado (0.9.0).
+        loadedMode?.let { store.saveFavoritesSlot(it.slot, favorites) }
         store.saveFolders(folders)
+    }
+    fun validFavKeys(keys: List<String>): List<String> = keys.filter { k ->
+        k !in hiddenKeys && (apps.any { it.key == k } ||
+            (k.startsWith("folder:") &&
+                folders.any { it.id == k.removePrefix("folder:") }))
+    }
+    /** Troca o conjunto visivel pro modo [mode], salvando o atual antes. */
+    fun switchToMode(mode: DayMode) {
+        if (loadedMode == mode) return
+        val store = FavoritesStore(context)
+        loadedMode?.let { store.saveFavoritesSlot(it.slot, favorites) }
+        val slotKeys = store.loadFavoritesSlot(mode.slot)
+        if (slotKeys != null) {
+            val valid = validFavKeys(slotKeys)
+            favorites.clear(); favorites.addAll(valid)
+        } else {
+            // Primeiro uso do modo: nasce igual ao conjunto atual.
+            store.saveFavoritesSlot(mode.slot, favorites)
+        }
+        loadedMode = mode
+        persistAll()
+    }
+    fun setDayModesOn(on: Boolean) {
+        dayModesOn = on
+        store0.saveBool("day_modes_on", on)
+        if (!favoritesLoaded) return
+        if (on) {
+            switchToMode(currentModeNow())
+        } else {
+            loadedMode?.let {
+                FavoritesStore(context).saveFavoritesSlot(it.slot, favorites)
+            }
+            loadedMode = null
+            persistAll()
+        }
+    }
+    /** Conta a abertura no aparelho (0.9.0) e abre o app. */
+    fun launchCounted(app: AppEntry) {
+        val updated = launchCounts + (app.key to ((launchCounts[app.key] ?: 0) + 1))
+        launchCounts = updated
+        store0.saveLaunchCounts(updated)
+        launchApp(context, app)
+    }
+    fun hideApp(app: AppEntry) {
+        val updated = hiddenKeys + app.key
+        hiddenKeys = updated
+        store0.saveHidden(updated)
+        favorites.remove(app.key)
+        // Tambem sai dos conjuntos dos outros modos.
+        val store = FavoritesStore(context)
+        DayMode.values().forEach { mode ->
+            store.loadFavoritesSlot(mode.slot)?.let { keys ->
+                if (app.key in keys) {
+                    store.saveFavoritesSlot(mode.slot, keys - app.key)
+                }
+            }
+        }
+        persistAll()
+    }
+    fun restoreHidden(key: String) {
+        val updated = hiddenKeys - key
+        hiddenKeys = updated
+        store0.saveHidden(updated)
+    }
+    fun setRename(app: AppEntry, name: String?) {
+        val clean = name?.trim().orEmpty()
+        val updated = if (clean.isBlank()) renames - app.key
+            else renames + (app.key to clean)
+        renames = updated
+        store0.saveRenames(updated)
+    }
+    /** Soltar um favorito sobre outro cria pasta com os dois (0.9.0). */
+    fun createFolderFromPair(dragged: AppEntry, target: AppEntry) {
+        val targetIndex = favorites.indexOf(target.key)
+        val id = System.currentTimeMillis().toString()
+        val folder = Folder(id, "Pasta", listOf(target.key, dragged.key))
+        folders.add(folder)
+        favorites.remove(dragged.key)
+        favorites.remove(target.key)
+        val insertAt = targetIndex.coerceIn(0, favorites.size)
+        favorites.add(insertAt, "folder:$id")
+        persistAll()
+        tick()
+        renameFolder = folder
     }
     fun addToFolder(app: AppEntry, folderId: String?) {
         val targetId = folderId ?: System.currentTimeMillis().toString()
@@ -1314,10 +1502,43 @@ private fun AuroraHome() {
         if (openFolderId == folder.id) openFolderId = null
         persistAll()
     }
+    /**
+     * Soltura de favorito arrastado (0.9.0): zona "folder" (meio da
+     * linha alvo) cria pasta / entra na pasta; "before"/"after"
+     * (bordas da linha) reordena. Arrastar pasta so reordena.
+     */
+    fun dropFavorite(dragKey: String, targetKey: String, zone: String) {
+        if (dragKey == targetKey) return
+        if (zone == "folder" && !dragKey.startsWith("folder:")) {
+            val draggedApp = apps.firstOrNull { it.key == dragKey }
+            if (draggedApp != null) {
+                if (targetKey.startsWith("folder:")) {
+                    tick()
+                    addToFolder(draggedApp, targetKey.removePrefix("folder:"))
+                    return
+                }
+                val targetApp = apps.firstOrNull { it.key == targetKey }
+                if (targetApp != null) {
+                    createFolderFromPair(draggedApp, targetApp)
+                    return
+                }
+            }
+        }
+        val from = favorites.indexOf(dragKey)
+        if (from < 0) return
+        favorites.removeAt(from)
+        var to = favorites.indexOf(targetKey)
+        if (to < 0) to = favorites.size - 1
+        if (zone == "after") to += 1
+        favorites.add(to.coerceIn(0, favorites.size), dragKey)
+        persistAll()
+        tick()
+    }
     // Folha escura so na home/apps/notificacoes; configuracoes, popup e
     // pasta mantem vidro claro com texto escuro.
     AuroraPerf.darkSheet = layoutFull && !showSettings && popup == null &&
-        openFolderId == null && folderMenu == null && renameFolder == null
+        openFolderId == null && folderMenu == null && renameFolder == null &&
+        renameApp == null
     BackHandler(enabled = popup != null) { popup = null }
     BackHandler(enabled = openFolderId != null) { tick(); openFolderId = null }
     BackHandler(enabled = appsMode) { closeApps() }
@@ -1335,6 +1556,13 @@ private fun AuroraHome() {
             }.map { it.key }
             favorites.addAll(picks.ifEmpty { loaded.take(5).map { it.key } })
             store.save(favorites)
+            if (dayModesOn) {
+                // Todos os modos nascem com o mesmo conjunto inicial.
+                DayMode.values().forEach {
+                    store.saveFavoritesSlot(it.slot, favorites)
+                }
+                loadedMode = currentModeNow()
+            }
         } else {
             val loadedFolders = store.loadFolders()
             folders.addAll(loadedFolders)
@@ -1343,7 +1571,25 @@ private fun AuroraHome() {
                     (k.startsWith("folder:") &&
                         loadedFolders.any { it.id == k.removePrefix("folder:") })
             })
+            if (dayModesOn) {
+                val mode = currentModeNow()
+                val slotKeys = store.loadFavoritesSlot(mode.slot)
+                if (slotKeys != null) {
+                    val valid = slotKeys.filter { k ->
+                        k !in hiddenKeys && (loaded.any { it.key == k } ||
+                            (k.startsWith("folder:") &&
+                                loadedFolders.any { it.id == k.removePrefix("folder:") }))
+                    }
+                    favorites.clear(); favorites.addAll(valid)
+                } else {
+                    DayMode.values().forEach {
+                        store.saveFavoritesSlot(it.slot, favorites)
+                    }
+                }
+                loadedMode = mode
+            }
         }
+        favoritesLoaded = true
     }
     LaunchedEffect(permTick) {
         event = withContext(Dispatchers.IO) { nextEvent(context) }
@@ -1357,17 +1603,54 @@ private fun AuroraHome() {
         }
     }
 
-    val favoriteItems = remember(apps, favorites.toList(), folders.toList()) {
+    val currentMode = remember(now, modeStartManha, modeStartTrabalho, modeStartNoite) {
+        val cal = Calendar.getInstance().apply { time = now }
+        dayModeAt(
+            cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE),
+            modeStartsMap(),
+        )
+    }
+    // Virada de modo pelo relogio: troca o conjunto de favoritos.
+    LaunchedEffect(currentMode, dayModesOn, favoritesLoaded) {
+        if (favoritesLoaded && dayModesOn && loadedMode != null &&
+            loadedMode != currentMode
+        ) {
+            switchToMode(currentMode)
+        }
+    }
+    // Nome personalizado vale em favoritos, busca e lista (0.9.0):
+    // a copia exibida ja nasce com label/norm trocados.
+    val displayApps = remember(apps, renames) {
+        if (renames.isEmpty()) apps else apps.map { app ->
+            val custom = renames[app.key]
+            if (custom == null) app
+            else app.copy(label = custom, norm = normalize(custom))
+        }.sortedBy { it.norm }
+    }
+    val visibleApps = remember(displayApps, hiddenKeys) {
+        if (hiddenKeys.isEmpty()) displayApps
+        else displayApps.filter { it.key !in hiddenKeys }
+    }
+    val mostUsedApps = remember(visibleApps, launchCounts, mostUsedOn) {
+        if (!mostUsedOn) emptyList() else visibleApps
+            .filter { (launchCounts[it.key] ?: 0) > 0 }
+            .sortedByDescending { launchCounts[it.key] ?: 0 }
+            .take(5)
+    }
+    val favoriteItems = remember(displayApps, favorites.toList(), folders.toList(), hiddenKeys) {
         favorites.mapNotNull { k ->
             if (k.startsWith("folder:")) {
                 folders.firstOrNull { it.id == k.removePrefix("folder:") }?.let { f ->
                     FavItem.Fld(
                         f,
-                        f.appKeys.mapNotNull { ak -> apps.firstOrNull { it.key == ak } },
+                        f.appKeys.filter { it !in hiddenKeys }
+                            .mapNotNull { ak -> displayApps.firstOrNull { it.key == ak } },
                     )
                 }
+            } else if (k in hiddenKeys) {
+                null
             } else {
-                apps.firstOrNull { it.key == k }?.let { FavItem.App(it) }
+                displayApps.firstOrNull { it.key == k }?.let { FavItem.App(it) }
             }
         }
     }
@@ -1423,7 +1706,8 @@ private fun AuroraHome() {
         // Percurso do dedo pra gaveta inteira e decisoes ao soltar.
         val drawerRangePx = screenHpx * 0.42f
         val homeDragY: (Float, Float, Float) -> Unit = { _, totalY, _ ->
-            if (totalY < 0f || morph.value > 0f) {
+            // Arrastando favorito pra pasta/reordenar: a gaveta nao mexe.
+            if (!favDragActive && (totalY < 0f || morph.value > 0f)) {
                 appsMounted = true
                 drawerJob?.cancel()
                 val prog = (-totalY / drawerRangePx).coerceIn(0f, 1f)
@@ -1432,12 +1716,16 @@ private fun AuroraHome() {
             }
         }
         val homeDragYEnd: (Float, Float, Float) -> Unit = { totalX, totalY, velY ->
+            if (favDragActive) {
+                // Soltura do favorito: quem decide e o drop, nao a gaveta.
+            } else {
             val prog = (-totalY / drawerRangePx).coerceIn(0f, 1f)
             when {
                 prog >= 0.32f || velY < -1000f -> openApps(null, true)
                 totalY > with(density) { 140.dp.toPx() } &&
                     kotlin.math.abs(totalY) > kotlin.math.abs(totalX) -> openNotif()
                 morph.value > 0.01f || prog > 0.01f -> closeApps()
+            }
             }
         }
         val closeDragProgress: (Float) -> Unit = { totalY ->
@@ -1550,6 +1838,8 @@ private fun AuroraHome() {
                             weather = if (weatherOn) weather else null,
                             event = if (eventOn) event else null,
                             showEvent = eventOn,
+                            modeLabel = if (dayModesOn) currentMode.label else null,
+                            modeGreeting = if (dayModesOn) currentMode.greeting else null,
                             enabled = !appsMode,
                             onTapClock = {
                                 try {
@@ -1587,11 +1877,11 @@ private fun AuroraHome() {
                                 enabled = appsMode,
                                 onClose = { closeApps() },
                                 onSearch = {
-                                    apps.firstOrNull {
+                                    visibleApps.firstOrNull {
                                         query.isBlank() || it.norm.contains(normalize(query))
                                     }?.let { app ->
                                         tick(); closeApps(withTick = false)
-                                        launchApp(context, app)
+                                        launchCounted(app)
                                     }
                                 },
                             )
@@ -1640,7 +1930,11 @@ private fun AuroraHome() {
                         FavoritosContent(
                             items = favoriteItems,
                             enabled = !appsMode && openFolderId == null,
-                            onOpenApp = { tick(); launchApp(context, it) },
+                            onOpenApp = { tick(); launchCounted(it) },
+                            onDropFavorite = { dragKey, targetKey, zone ->
+                                dropFavorite(dragKey, targetKey, zone)
+                            },
+                            onDragActive = { favDragActive = it },
                             onOpenFolder = { f ->
                                 tick()
                                 appsMode = false
@@ -1665,7 +1959,8 @@ private fun AuroraHome() {
                             }
                         ) {
                             AppsListContent(
-                                apps = apps,
+                                apps = visibleApps,
+                                mostUsed = mostUsedApps,
                                 favorites = favorites,
                                 query = query,
                                 selectedLetter = selectedLetter,
@@ -1691,7 +1986,7 @@ private fun AuroraHome() {
                                 onAction = { runUniversalAction(it) },
                                 onOpen = { app ->
                                     tick(); closeApps(withTick = false)
-                                    launchApp(context, app)
+                                    launchCounted(app)
                                 },
                                 onLongPress = { app, anchor -> popup = PopupState(app, anchor) },
                             )
@@ -1783,16 +2078,15 @@ private fun AuroraHome() {
             if (folder != null) {
                 FolderOverlay(
                     folder = folder,
-                    apps = folder.appKeys.mapNotNull { k ->
-                        apps.firstOrNull { it.key == k }
-                    },
+                    apps = folder.appKeys.filter { it !in hiddenKeys }
+                        .mapNotNull { k -> displayApps.firstOrNull { it.key == k } },
                     morph = { folderMorph.value },
                     backdrop = backdrop,
                     onClose = { tick(); openFolderId = null },
                     onOpenApp = { app ->
                         tick()
                         openFolderId = null
-                        launchApp(context, app)
+                        launchCounted(app)
                     },
                     onLongPressApp = { app, anchor ->
                         popup = PopupState(app, anchor, fromFolderId = folder.id)
@@ -1905,6 +2199,26 @@ private fun AuroraHome() {
                 onReduceMotion = { reduceMotion = it; store0.saveBool("reduce_motion", it) },
                 hapticsOn = hapticsOn,
                 onHaptics = { hapticsOn = it; store0.saveBool("haptics_on", it) },
+                dayModesOn = dayModesOn,
+                onDayModes = { setDayModesOn(it) },
+                currentModeLabel = currentMode.label,
+                modeStartManha = modeStartManha,
+                onModeStartManha = {
+                    modeStartManha = it; store0.saveInt("mode_start_manha", it)
+                },
+                modeStartTrabalho = modeStartTrabalho,
+                onModeStartTrabalho = {
+                    modeStartTrabalho = it; store0.saveInt("mode_start_trabalho", it)
+                },
+                modeStartNoite = modeStartNoite,
+                onModeStartNoite = {
+                    modeStartNoite = it; store0.saveInt("mode_start_noite", it)
+                },
+                mostUsedOn = mostUsedOn,
+                onMostUsed = { mostUsedOn = it; store0.saveBool("most_used_on", it) },
+                hiddenApps = apps.filter { it.key in hiddenKeys }
+                    .sortedBy { it.norm },
+                onRestoreHidden = { restoreHidden(it) },
                 onClose = { showSettings = false },
             )
         }
@@ -1915,6 +2229,21 @@ private fun AuroraHome() {
                 state = state,
                 folders = folders,
                 isFavorite = favorites.contains(state.app.key),
+                isHidden = state.app.key in hiddenKeys,
+                customName = renames[state.app.key],
+                originalLabel = apps.firstOrNull { it.key == state.app.key }?.label
+                    ?: state.app.label,
+                onHideToggle = {
+                    val app = state.app
+                    popup = null
+                    if (app.key in hiddenKeys) restoreHidden(app.key)
+                    else hideApp(app)
+                    tick()
+                },
+                onRename = {
+                    renameApp = state.app
+                    popup = null
+                },
                 backdrop = backdrop,
                 screenWpx = screenWpx,
                 screenHpx = screenHpx,
@@ -2015,6 +2344,72 @@ private fun AuroraHome() {
                                 persistAll()
                             }
                             renameFolder = null
+                        }) { Text("Salvar", color = Accent) }
+                    }
+                }
+            }
+        }
+    }
+
+    renameApp?.let { app ->
+        val original = apps.firstOrNull { it.key == app.key }?.label ?: app.label
+        var name by remember(app.key) {
+            mutableStateOf(renames[app.key] ?: original)
+        }
+        Dialog(
+            onDismissRequest = { renameApp = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            CardSurface(Modifier.fillMaxWidth().padding(horizontal = 28.dp)) {
+                Column {
+                    Text(
+                        "Renomear app", color = Ink, fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Vale nos favoritos e na busca. Nome original: $original",
+                        color = InkSoft, fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Ink.copy(alpha = 0.55f),
+                            unfocusedBorderColor = Ink.copy(alpha = 0.22f),
+                            focusedTextColor = Ink,
+                            unfocusedTextColor = Ink,
+                            focusedContainerColor = Color.White.copy(alpha = 0.20f),
+                            unfocusedContainerColor = Color.White.copy(alpha = 0.12f),
+                            cursorColor = Accent,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (renames.containsKey(app.key)) {
+                            TextButton(onClick = {
+                                setRename(app, null)
+                                renameApp = null
+                            }) { Text("Restaurar original", color = InkSoft) }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { renameApp = null }) {
+                            Text("Cancelar", color = InkSoft)
+                        }
+                        TextButton(onClick = {
+                            // Igual ao original = sem nome personalizado.
+                            setRename(
+                                app,
+                                if (name.trim() == original) null else name,
+                            )
+                            renameApp = null
                         }) { Text("Salvar", color = Accent) }
                     }
                 }
@@ -2149,6 +2544,7 @@ private fun UniversalRow(label: String, sub: String, enabled: Boolean, onClick: 
 @Composable
 private fun AppsListContent(
     apps: List<AppEntry>,
+    mostUsed: List<AppEntry> = emptyList(),
     favorites: List<String>,
     query: String,
     selectedLetter: String?,
@@ -2181,9 +2577,11 @@ private fun AppsListContent(
             if (first != null && first in 'A'..'Z') first.toString() else "#"
         }.toSortedMap()
     }
-    val flatIndex = remember(grouped) {
+    // A secao Mais usados ocupa um item antes das letras.
+    val headerOffset = if (query.isBlank() && mostUsed.isNotEmpty()) 1 else 0
+    val flatIndex = remember(grouped, headerOffset) {
         val map = HashMap<String, Int>(grouped.size * 2)
-        var i = 0
+        var i = headerOffset
         grouped.forEach { (letter, list) -> map[letter] = i; i += 1 + list.size }
         map
     }
@@ -2257,6 +2655,19 @@ private fun AppsListContent(
                                     enabled,
                                 ) { onEvent(hit) }
                             }
+                        }
+                    }
+                }
+            }
+            // Mais usados (0.9.0): discreto, so com a busca vazia.
+            if (query.isBlank() && mostUsed.isNotEmpty()) {
+                item(key = "mais-usados", contentType = "universal") {
+                    UniversalSection("Mais usados") {
+                        mostUsed.forEach { app ->
+                            AppListRow(
+                                app, favorites.contains(app.key), enabled,
+                                onOpen, onLongPress,
+                            )
                         }
                     }
                 }
@@ -2454,6 +2865,8 @@ private fun HojeContent(
     onLongPressClock: () -> Unit = {},
     onTapDate: () -> Unit,
     showEvent: Boolean = true,
+    modeLabel: String? = null,
+    modeGreeting: String? = null,
 ) {
     val ptBr = Locale("pt", "BR")
     val time = SimpleDateFormat("HH:mm", ptBr).format(now)
@@ -2467,6 +2880,13 @@ private fun HojeContent(
     Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Text("Hoje", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                if (modeLabel != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "· $modeLabel", color = Accent, fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 if (temp != null) {
                     Column(horizontalAlignment = Alignment.End) {
@@ -2504,6 +2924,13 @@ private fun HojeContent(
                     .glassSquash(datePressed, squashY = 0.98f)
                     .clickable(enabled = enabled, interactionSource = dateInteraction, indication = null) { onTapDate() },
             )
+            if (modeGreeting != null) {
+                Text(
+                    modeGreeting, color = InkSoft, fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                )
+            }
             Spacer(Modifier.weight(1f))
             if (showEvent) {
             // Divisoria fina e proximo compromisso a esquerda na base,
@@ -2529,6 +2956,88 @@ private fun HojeContent(
         }
 }
 
+/**
+ * Gesto do favorito (0.9.0): toque abre; segurar e soltar sem mover
+ * abre o popup; segurar e arrastar move o favorito (soltar no meio de
+ * outra linha cria pasta, nas bordas reordena). Arrastar sem segurar
+ * continua sendo o gesto do card (gaveta), sem disputa: se o dedo se
+ * move antes do segurar, este gesto desiste.
+ */
+private fun Modifier.favDragGesture(
+    enabled: Boolean,
+    key: String,
+    rowRoot: () -> Offset,
+    onPressChange: (Boolean) -> Unit,
+    onTap: () -> Unit,
+    onDragStart: () -> Unit,
+    onDrag: (Float, Float) -> Unit,
+    onDragEnd: (Float, Float, Offset) -> Unit,
+): Modifier = pointerInput(key, enabled) {
+    if (!enabled) return@pointerInput
+    val slop = viewConfiguration.touchSlop
+    awaitPointerEventScope {
+        while (true) {
+            val down = awaitPointerEvent(PointerEventPass.Initial).changes
+                .firstOrNull { it.pressed && !it.previousPressed } ?: continue
+            val id = down.id
+            val start = down.position
+            val startTime = down.uptimeMillis
+            var longPressed = false
+            var cancelled = false
+            var elapsed = 0L
+            var totalY = 0f
+            onPressChange(true)
+            var finished = false
+            while (!finished) {
+                val event = if (longPressed || cancelled) {
+                    awaitPointerEvent(PointerEventPass.Initial)
+                } else {
+                    withTimeoutOrNull((420L - elapsed).coerceAtLeast(1L)) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                    }
+                }
+                if (event == null) {
+                    // Segurar parado: entra no modo arrastar.
+                    longPressed = true
+                    onDragStart()
+                    continue
+                }
+                val change = event.changes.firstOrNull { it.id == id }
+                if (change == null) {
+                    finished = true
+                    break
+                }
+                elapsed = change.uptimeMillis - startTime
+                val totalX = change.position.x - start.x
+                totalY = change.position.y - start.y
+                if (!longPressed && !cancelled &&
+                    kotlin.math.hypot(totalX, totalY) > slop
+                ) {
+                    // Swipe do card: desiste sem consumir nada.
+                    cancelled = true
+                }
+                if (longPressed) {
+                    change.consume()
+                    onDrag(totalY, rowRoot().y + change.position.y)
+                }
+                if (!change.pressed) {
+                    when {
+                        longPressed -> onDragEnd(
+                            rowRoot().y + change.position.y,
+                            totalY,
+                            rowRoot() + change.position,
+                        )
+                        cancelled -> Unit
+                        else -> onTap()
+                    }
+                    finished = true
+                }
+            }
+            onPressChange(false)
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FavoritosContent(
@@ -2538,7 +3047,55 @@ private fun FavoritosContent(
     onOpenFolder: (Folder) -> Unit,
     onLongPressApp: (AppEntry, Offset) -> Unit,
     onLongPressFolder: (Folder) -> Unit,
+    onDropFavorite: (String, String, String) -> Unit = { _, _, _ -> },
+    onDragActive: (Boolean) -> Unit = {},
 ) {
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableStateOf(0f) }
+    var targetKey by remember { mutableStateOf<String?>(null) }
+    val bounds = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+    val density = LocalDensity.current
+    val smallDragPx = with(density) { 24.dp.toPx() }
+
+    fun endDrag(
+        key: String, rootY: Float, totalY: Float, anchor: Offset,
+        longPress: () -> Unit,
+    ) {
+        val target = targetKey
+        dragKey = null
+        dragOffsetY = 0f
+        targetKey = null
+        onDragActive(false)
+        if (kotlin.math.abs(totalY) < smallDragPx) {
+            longPress()
+            return
+        }
+        if (target != null) {
+            val b = bounds[target]
+            val zone = if (b == null) "before" else {
+                val frac = (rootY - b.first) / (b.second - b.first).coerceAtLeast(1f)
+                when {
+                    frac < 0.28f -> "before"
+                    frac > 0.72f -> "after"
+                    else -> "folder"
+                }
+            }
+            onDropFavorite(key, target, zone)
+            return
+        }
+        // Soltou fora das linhas: vai pro inicio ou pro fim.
+        val sorted = bounds.entries.sortedBy { it.value.first }
+        val first = sorted.firstOrNull()
+        val last = sorted.lastOrNull()
+        when {
+            first != null && rootY < first.value.first ->
+                onDropFavorite(key, first.key, "before")
+            last != null && rootY > last.value.second ->
+                onDropFavorite(key, last.key, "after")
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
             Text("Favoritos", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             if (items.isEmpty()) {
@@ -2559,19 +3116,82 @@ private fun FavoritosContent(
                     },
                 ) {
                     items.forEach { item ->
-                        when (item) {
-                            is FavItem.App -> AppRow(
-                                item.app, enabled, onOpenApp, onLongPressApp,
-                            )
-                            is FavItem.Fld -> FolderRow(
-                                item.folder, item.apps, enabled,
-                                onOpenFolder, onLongPressFolder,
-                            )
+                        val key = when (item) {
+                            is FavItem.App -> item.app.key
+                            is FavItem.Fld -> "folder:${item.folder.id}"
+                        }
+                        val highlighted = targetKey == key && dragKey != null && dragKey != key
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .onGloballyPositioned { coords ->
+                                    val y = coords.positionInRoot().y
+                                    val b = y to y + coords.size.height
+                                    if (bounds[key] != b) bounds[key] = b
+                                }
+                                .zIndex(if (dragKey == key) 1f else 0f)
+                                .graphicsLayer {
+                                    if (dragKey == key) {
+                                        translationY = dragOffsetY
+                                        scaleX = 1.02f
+                                        scaleY = 1.02f
+                                        alpha = 0.94f
+                                    }
+                                }
+                        ) {
+                            val onStart = {
+                                dragKey = key
+                                dragOffsetY = 0f
+                                targetKey = null
+                                onDragActive(true)
+                            }
+                            val onDrag: (Float, Float) -> Unit = { off, rootY ->
+                                dragOffsetY = off
+                                targetKey = bounds.entries.firstOrNull { (k, b) ->
+                                    k != key && rootY >= b.first && rootY <= b.second
+                                }?.key
+                            }
+                            when (item) {
+                                is FavItem.App -> AppRow(
+                                    item.app, enabled, onOpenApp, onLongPressApp,
+                                    highlighted = highlighted,
+                                    onDragStart = onStart,
+                                    onDrag = onDrag,
+                                    onDragEnd = { rootY, totalY, anchor ->
+                                        endDrag(key, rootY, totalY, anchor) {
+                                            onLongPressApp(item.app, anchor)
+                                        }
+                                    },
+                                )
+                                is FavItem.Fld -> FolderRow(
+                                    item.folder, item.apps, enabled,
+                                    onOpenFolder, onLongPressFolder,
+                                    highlighted = highlighted,
+                                    onDragStart = onStart,
+                                    onDrag = onDrag,
+                                    onDragEnd = { rootY, totalY, anchor ->
+                                        endDrag(key, rootY, totalY, anchor) {
+                                            onLongPressFolder(item.folder)
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+        if (dragKey != null) {
+            // Dica discreta sem mexer no layout das linhas.
+            Text(
+                "Solte sobre um app pra criar pasta · nas bordas, reordena",
+                color = Ink, fontSize = 11.sp, textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.55f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+        }
+    }
 }
 
 /** Linha da pasta: icone de vidro com mini-icones dos apps dentro. */
@@ -2583,20 +3203,34 @@ private fun FolderRow(
     enabled: Boolean,
     onOpen: (Folder) -> Unit,
     onLongPress: (Folder) -> Unit,
+    highlighted: Boolean = false,
+    onDragStart: () -> Unit = {},
+    onDrag: (Float, Float) -> Unit = { _, _ -> },
+    onDragEnd: (Float, Float, Offset) -> Unit = { _, _, _ -> },
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+    var pressed by remember { mutableStateOf(false) }
+    var rowPos by remember { mutableStateOf(Offset.Zero) }
     Row(
         Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowPos = it.positionInRoot() }
             .glassSquash(pressed)
             .clip(RoundedCornerShape(14.dp))
-            .combinedClickable(
+            .background(if (highlighted) Accent.copy(alpha = 0.18f) else Color.Transparent)
+            .border(
+                1.dp,
+                if (highlighted) Accent.copy(alpha = 0.55f) else Color.Transparent,
+                RoundedCornerShape(14.dp),
+            )
+            .favDragGesture(
                 enabled = enabled,
-                interactionSource = interaction,
-                indication = null,
-                onClick = { onOpen(folder) },
-                onLongClick = { onLongPress(folder) },
+                key = "folder:${folder.id}",
+                rowRoot = { rowPos },
+                onPressChange = { pressed = it },
+                onTap = { onOpen(folder) },
+                onDragStart = onDragStart,
+                onDrag = onDrag,
+                onDragEnd = onDragEnd,
             )
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2644,9 +3278,12 @@ private fun AppRow(
     enabled: Boolean = true,
     onOpen: (AppEntry) -> Unit,
     onLongPress: (AppEntry, Offset) -> Unit,
+    highlighted: Boolean = false,
+    onDragStart: () -> Unit = {},
+    onDrag: (Float, Float) -> Unit = { _, _ -> },
+    onDragEnd: (Float, Float, Offset) -> Unit = { _, _, _ -> },
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+    var pressed by remember { mutableStateOf(false) }
     var rowPos by remember { mutableStateOf(Offset.Zero) }
     Row(
         Modifier
@@ -2654,13 +3291,22 @@ private fun AppRow(
             .onGloballyPositioned { rowPos = it.positionInRoot() }
             .glassSquash(pressed)
             .clip(RoundedCornerShape(14.dp))
-            .pointerInput(app.key, enabled) {
-                if (!enabled) return@pointerInput
-                detectTapGestures(
-                    onTap = { onOpen(app) },
-                    onLongPress = { offset -> onLongPress(app, rowPos + offset) },
-                )
-            }
+            .background(if (highlighted) Accent.copy(alpha = 0.18f) else Color.Transparent)
+            .border(
+                1.dp,
+                if (highlighted) Accent.copy(alpha = 0.55f) else Color.Transparent,
+                RoundedCornerShape(14.dp),
+            )
+            .favDragGesture(
+                enabled = enabled,
+                key = app.key,
+                rowRoot = { rowPos },
+                onPressChange = { pressed = it },
+                onTap = { onOpen(app) },
+                onDragStart = onDragStart,
+                onDrag = onDrag,
+                onDragEnd = onDragEnd,
+            )
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -3176,6 +3822,11 @@ private fun AppPopup(
     state: PopupState,
     folders: List<Folder>,
     isFavorite: Boolean,
+    isHidden: Boolean = false,
+    customName: String? = null,
+    originalLabel: String = state.app.label,
+    onHideToggle: () -> Unit = {},
+    onRename: () -> Unit = {},
     backdrop: GlassBackdrop?,
     screenWpx: Float,
     screenHpx: Float,
@@ -3198,7 +3849,7 @@ private fun AppPopup(
     val xPx = (state.anchor.x - popupWpx / 2)
         .coerceIn(with(density) { 16.dp.toPx() }, screenWpx - popupWpx - with(density) { 16.dp.toPx() })
     val yPx = (state.anchor.y - with(density) { 24.dp.toPx() })
-        .coerceIn(with(density) { 48.dp.toPx() }, screenHpx * 0.52f)
+        .coerceIn(with(density) { 48.dp.toPx() }, screenHpx * 0.42f)
     Box(
         Modifier
             .fillMaxSize()
@@ -3232,11 +3883,19 @@ private fun AppPopup(
                     )
                     Spacer(Modifier.width(12.dp))
                 }
-                Text(
-                    app.label, color = Ink, fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Column {
+                    Text(
+                        app.label, color = Ink, fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (customName != null) {
+                        Text(
+                            originalLabel, color = InkSoft, fontSize = 12.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
             if (shortcuts.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
@@ -3260,6 +3919,15 @@ private fun AppPopup(
             TextButton(onClick = onToggleFavorite) {
                 Text(
                     if (isFavorite) "Remover dos favoritos" else "Favoritar",
+                    color = Ink, fontSize = 15.sp,
+                )
+            }
+            TextButton(onClick = onRename) {
+                Text("Renomear", color = Ink, fontSize = 15.sp)
+            }
+            TextButton(onClick = onHideToggle) {
+                Text(
+                    if (isHidden) "Mostrar app" else "Ocultar app",
                     color = Ink, fontSize = 15.sp,
                 )
             }
@@ -3334,6 +4002,14 @@ private fun SettingsSurface(
     elastic: Int, onElastic: (Int) -> Unit,
     reduceMotion: Boolean, onReduceMotion: (Boolean) -> Unit,
     hapticsOn: Boolean, onHaptics: (Boolean) -> Unit,
+    dayModesOn: Boolean = true, onDayModes: (Boolean) -> Unit = {},
+    currentModeLabel: String = "",
+    modeStartManha: Int = 360, onModeStartManha: (Int) -> Unit = {},
+    modeStartTrabalho: Int = 540, onModeStartTrabalho: (Int) -> Unit = {},
+    modeStartNoite: Int = 1080, onModeStartNoite: (Int) -> Unit = {},
+    mostUsedOn: Boolean = true, onMostUsed: (Boolean) -> Unit = {},
+    hiddenApps: List<AppEntry> = emptyList(),
+    onRestoreHidden: (String) -> Unit = {},
     onClose: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
@@ -3456,6 +4132,56 @@ private fun SettingsSurface(
                     }
                 }
             }
+            if (visible("Modos do dia", "modos manha trabalho noite horario favoritos hoje")) {
+                item(key = "modos") {
+                    SettingsCard("Modos do dia", backdrop) {
+                        SettingsToggle("Modos do dia", dayModesOn, onDayModes)
+                        if (dayModesOn) {
+                            Text(
+                                "Agora: $currentModeLabel · os favoritos e o " +
+                                    "card Hoje trocam sozinhos pelo horário.",
+                                color = InkSoft, fontSize = 13.sp,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                            SettingsHour("Manhã começa", modeStartManha, onModeStartManha)
+                            SettingsHour("Trabalho começa", modeStartTrabalho, onModeStartTrabalho)
+                            SettingsHour("Noite começa", modeStartNoite, onModeStartNoite)
+                        }
+                    }
+                }
+            }
+            if (visible("Apps", "apps mais usados ocultos ocultar restaurar")) {
+                item(key = "apps") {
+                    SettingsCard("Apps", backdrop) {
+                        SettingsToggle("Mais usados na busca", mostUsedOn, onMostUsed)
+                        Spacer(Modifier.height(8.dp))
+                        Text("Apps ocultos", color = InkSoft, fontSize = 13.sp)
+                        if (hiddenApps.isEmpty()) {
+                            Text(
+                                "Nenhum. Segure um app e toque em Ocultar app.",
+                                color = InkSoft, fontSize = 13.sp,
+                                modifier = Modifier.padding(vertical = 6.dp),
+                            )
+                        } else {
+                            hiddenApps.forEach { app ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        app.label, color = Ink, fontSize = 15.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = { onRestoreHidden(app.key) }) {
+                                        Text("Restaurar", color = Accent)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (visible("Alfabeto e busca", "alfabeto letras busca teclado")) {
                 item(key = "alfabeto") {
                     SettingsCard("Alfabeto e busca", backdrop) {
@@ -3505,7 +4231,7 @@ private fun SettingsSurface(
                         Text("Aurora V", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(4.dp))
                         Text("O amanhecer, através do vidro.", color = InkSoft, fontSize = 14.sp)
-                        Text("Versão 0.8.0", color = InkSoft, fontSize = 13.sp)
+                        Text("Versão 0.9.0", color = InkSoft, fontSize = 13.sp)
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "Launcher feito do zero, leve e privado: " +
@@ -3631,4 +4357,22 @@ private fun SettingsMini(label: String, onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) { Text(label, color = Ink, fontSize = 15.sp) }
     Spacer(Modifier.width(6.dp))
+}
+
+/** Horario de inicio do modo, em passos de 30 min (0.9.0). */
+@Composable
+private fun SettingsHour(label: String, minutes: Int, onChange: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        SettingsMini("−") { onChange((minutes - 30 + 1440) % 1440) }
+        Text(
+            minutesToText(minutes), color = Ink, fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        SettingsMini("+") { onChange((minutes + 30) % 1440) }
+    }
 }
