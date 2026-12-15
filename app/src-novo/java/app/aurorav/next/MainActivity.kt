@@ -351,11 +351,18 @@ private fun loadGlassBackdrop(context: Context, screenW: Int, screenH: Int): Gla
     if (screenW <= 0 || screenH <= 0) return null
     return try {
         val wm = WallpaperManager.getInstance(context)
+        // peekDrawable(int) so existe do Android 14 (API 34) pra cima e
+        // pode lancar SecurityException sem MANAGE_EXTERNAL_STORAGE:
+        // qualquer falha cai no fallback claro, sem derrubar o launcher.
         val drawable = try {
-            wm.peekDrawable(WallpaperManager.FLAG_SYSTEM)
-        } catch (_: Exception) { null } ?: try {
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                wm.peekDrawable(WallpaperManager.FLAG_SYSTEM)
+            } else {
+                @Suppress("DEPRECATION") wm.peekDrawable()
+            }
+        } catch (_: Throwable) { null } ?: try {
             @Suppress("DEPRECATION") wm.drawable
-        } catch (_: Exception) { null } ?: return null
+        } catch (_: Throwable) { null } ?: return null
         val iw = drawable.intrinsicWidth
         val ih = drawable.intrinsicHeight
         if (iw <= 0 || ih <= 0) return null
