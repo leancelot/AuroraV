@@ -5,7 +5,9 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -23,6 +25,7 @@ import androidx.core.app.NotificationManagerCompat
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Process
 import android.os.PowerManager
 import android.provider.CalendarContract
 import android.provider.Settings
@@ -43,6 +46,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -94,6 +98,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -592,7 +597,43 @@ private class FavoritesStore(context: Context) {
     fun saveCardHeightPct(v: Float) {
         prefs.edit().putFloat("card_height_pct", v.coerceIn(0.60f, 0.92f)).apply()
     }
+    // Pastas persistidas: uma por linha "id|nome|chave1,chave2".
+    fun loadFolders(): List<Folder> =
+        prefs.getString("folders", null)?.split("\n")?.filter { it.isNotBlank() }
+            ?.mapNotNull { line ->
+                val parts = line.split("|")
+                if (parts.size < 2) null else Folder(
+                    id = parts[0],
+                    name = parts[1].ifBlank { "Pasta" },
+                    appKeys = parts.getOrNull(2)?.split(",")
+                        ?.filter { it.isNotBlank() } ?: emptyList(),
+                )
+            } ?: emptyList()
+    fun saveFolders(folders: List<Folder>) {
+        prefs.edit().putString(
+            "folders",
+            folders.joinToString("\n") { f ->
+                val safeName = f.name.replace("|", " ").replace("\n", " ")
+                "${f.id}|$safeName|${f.appKeys.joinToString(",")}"
+            },
+        ).apply()
+    }
 }
+
+/** Pasta de vidro (0.5.0): vive na lista de favoritos como "folder:<id>". */
+private data class Folder(val id: String, val name: String, val appKeys: List<String>)
+
+private sealed interface FavItem {
+    data class App(val app: AppEntry) : FavItem
+    data class Fld(val folder: Folder, val apps: List<AppEntry>) : FavItem
+}
+
+/** Popup de vidro nascendo do ponto tocado (0.5.0). */
+private data class PopupState(
+    val app: AppEntry,
+    val anchor: Offset,
+    val fromFolderId: String? = null,
+)
 
 private data class NextEvent(val title: String, val begin: Long)
 
@@ -688,7 +729,22 @@ private fun AuroraHome() {
     var query by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val keyboard = LocalSoftwareKeyboardController.current
-    var menuApp by remember { mutableStateOf<AppEntry?>(null) }
+    val folders = remember { mutableStateListOf<Folder>() }
+    var popup by remember { mutableStateOf<PopupState?>(null) }
+    var folderMenu by remember { mutableStateOf<Folder?>(null) }
+    var renameFolder by remember { mutableStateOf<Folder?>(null) }
+    var openFolderId by remember { mutableStateOf<String?>(null) }
+    var folderMounted by remember { mutableStateOf(false) }
+    val folderMorph = remember { Animatable(0f) }
+    LaunchedEffect(openFolderId) {
+        if (openFolderId != null) {
+            folderMounted = true
+            folderMorph.animateTo(1f, spring(dampingRatio = 0.90f, stiffness = 300f))
+        } else if (folderMounted) {
+            folderMorph.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 300f))
+            folderMounted = false
+        }
+    }
     var now by remember { mutableStateOf(Date()) }
     var event by remember { mutableStateOf<NextEvent?>(null) }
     var weather by remember { mutableStateOf<String?>(null) }
@@ -717,11 +773,13 @@ private fun AuroraHome() {
         if (letter != null) { selectedLetter = letter; query = "" }
         autoFocusSearch = focusSearch
         notifMode = false
+        openFolderId = null
         appsMode = true
     }
     fun openNotif() {
         keyboard?.hide()
         appsMode = false
+        openFolderId = null
         query = ""
         selectedLetter = null
         notifMode = true
@@ -732,6 +790,53 @@ private fun AuroraHome() {
         query = ""
         selectedLetter = null
     }
+    fun persistAll() {
+        val store = FavoritesStore(context)
+        store.save(favorites)
+        store.saveFolders(folders)
+    }
+    fun addToFolder(app: AppEntry, folderId: String?) {
+        val targetId = folderId ?: System.currentTimeMillis().toString()
+        if (folderId == null) {
+            folders.add(Folder(targetId, "Pasta", listOf(app.key)))
+        } else {
+            val idx = folders.indexOfFirst { it.id == folderId }
+            if (idx >= 0 && app.key !in folders[idx].appKeys) {
+                folders[idx] = folders[idx].copy(appKeys = folders[idx].appKeys + app.key)
+            }
+        }
+        // Sai da lista solta e a pasta entra nos favoritos.
+        favorites.remove(app.key)
+        val entry = "folder:$targetId"
+        if (entry !in favorites) favorites.add(entry)
+        persistAll()
+        if (folderId == null) {
+            renameFolder = folders.firstOrNull { it.id == targetId }
+        }
+    }
+    fun removeFromFolder(app: AppEntry, folderId: String) {
+        val idx = folders.indexOfFirst { it.id == folderId }
+        if (idx < 0) return
+        val updated = folders[idx].copy(appKeys = folders[idx].appKeys - app.key)
+        if (updated.appKeys.isEmpty()) {
+            folders.removeAt(idx)
+            favorites.remove("folder:$folderId")
+            if (openFolderId == folderId) openFolderId = null
+        } else {
+            folders[idx] = updated
+        }
+        if (app.key !in favorites) favorites.add(app.key)
+        persistAll()
+    }
+    fun deleteFolder(folder: Folder) {
+        folders.removeAll { it.id == folder.id }
+        favorites.remove("folder:${folder.id}")
+        folder.appKeys.forEach { k -> if (k !in favorites) favorites.add(k) }
+        if (openFolderId == folder.id) openFolderId = null
+        persistAll()
+    }
+    BackHandler(enabled = popup != null) { popup = null }
+    BackHandler(enabled = openFolderId != null) { openFolderId = null }
     BackHandler(enabled = appsMode) { closeApps() }
     BackHandler(enabled = notifMode) { notifMode = false }
 
@@ -747,7 +852,13 @@ private fun AuroraHome() {
             favorites.addAll(picks.ifEmpty { loaded.take(5).map { it.key } })
             store.save(favorites)
         } else {
-            favorites.addAll(store.load().filter { k -> loaded.any { it.key == k } })
+            val loadedFolders = store.loadFolders()
+            folders.addAll(loadedFolders)
+            favorites.addAll(store.load().filter { k ->
+                loaded.any { it.key == k } ||
+                    (k.startsWith("folder:") &&
+                        loadedFolders.any { it.id == k.removePrefix("folder:") })
+            })
         }
     }
     LaunchedEffect(permTick) {
@@ -762,8 +873,19 @@ private fun AuroraHome() {
         }
     }
 
-    val favoriteApps = remember(apps, favorites.toList()) {
-        favorites.mapNotNull { k -> apps.firstOrNull { it.key == k } }
+    val favoriteItems = remember(apps, favorites.toList(), folders.toList()) {
+        favorites.mapNotNull { k ->
+            if (k.startsWith("folder:")) {
+                folders.firstOrNull { it.id == k.removePrefix("folder:") }?.let { f ->
+                    FavItem.Fld(
+                        f,
+                        f.appKeys.mapNotNull { ak -> apps.firstOrNull { it.key == ak } },
+                    )
+                }
+            } else {
+                apps.firstOrNull { it.key == k }?.let { FavItem.App(it) }
+            }
+        }
     }
     val hojeStretch = rememberGlassStretchState()
     val favStretch = rememberGlassStretchState()
@@ -821,7 +943,7 @@ private fun AuroraHome() {
                 .graphicsLayer {
                     // Sob o centro de notificacoes a home some por
                     // completo (alpha zero), sem fantasma atras.
-                    val v = notifMorph.value
+                    val v = maxOf(notifMorph.value, folderMorph.value)
                     alpha = (1f - v * 1.7f).coerceIn(0f, 1f)
                     scaleY = 1f - 0.03f * v
                     translationY = -28f * v
@@ -934,10 +1056,18 @@ private fun AuroraHome() {
                         }
                     ) {
                         FavoritosContent(
-                            favorites = favoriteApps,
-                            enabled = !appsMode,
-                            onOpen = { launchApp(context, it) },
-                            onLongPress = { menuApp = it },
+                            items = favoriteItems,
+                            enabled = !appsMode && openFolderId == null,
+                            onOpenApp = { launchApp(context, it) },
+                            onOpenFolder = { f ->
+                                appsMode = false
+                                notifMode = false
+                                openFolderId = f.id
+                            },
+                            onLongPressApp = { app, anchor ->
+                                popup = PopupState(app, anchor)
+                            },
+                            onLongPressFolder = { folderMenu = it },
                         )
                     }
                     if (appsMounted) {
@@ -959,7 +1089,7 @@ private fun AuroraHome() {
                                 listState = listState,
                                 enabled = appsMode,
                                 onOpen = { app -> closeApps(); launchApp(context, app) },
-                                onLongPress = { menuApp = it },
+                                onLongPress = { app, anchor -> popup = PopupState(app, anchor) },
                             )
                         }
                     }
@@ -1007,10 +1137,10 @@ private fun AuroraHome() {
         // pilula de vidro com A-Z inteiro. Persistente nos dois estados:
         // tocar/arrastar morfa a mesma tela pra lista da letra.
         AlphabetRail(
-            enabled = !notifMode,
+            enabled = !notifMode && openFolderId == null,
             modifier = Modifier
                 .graphicsLayer {
-                    alpha = (1f - notifMorph.value * 1.7f).coerceIn(0f, 1f)
+                    alpha = (1f - maxOf(notifMorph.value, folderMorph.value) * 1.7f).coerceIn(0f, 1f)
                 }
                 .align(if (leftHanded) Alignment.BottomStart else Alignment.BottomEnd)
                 .padding(
@@ -1039,6 +1169,61 @@ private fun AuroraHome() {
                 morph = { notifMorph.value },
                 backdrop = backdrop,
                 onClose = { notifMode = false },
+            )
+        }
+
+        // Pasta de vidro aberta morfando na mesma tela (0.5.0):
+        // superficie exclusiva, home some atras, voltar fecha elastico.
+        if (folderMounted) {
+            val folder = folders.firstOrNull { it.id == openFolderId }
+            if (folder != null) {
+                FolderOverlay(
+                    folder = folder,
+                    apps = folder.appKeys.mapNotNull { k ->
+                        apps.firstOrNull { it.key == k }
+                    },
+                    morph = { folderMorph.value },
+                    backdrop = backdrop,
+                    onClose = { openFolderId = null },
+                    onOpenApp = { app ->
+                        openFolderId = null
+                        launchApp(context, app)
+                    },
+                    onLongPressApp = { app, anchor ->
+                        popup = PopupState(app, anchor, fromFolderId = folder.id)
+                    },
+                )
+            }
+        }
+
+        // Popup de vidro nascendo do ponto tocado (0.5.0).
+        popup?.let { state ->
+            AppPopup(
+                state = state,
+                folders = folders,
+                isFavorite = favorites.contains(state.app.key),
+                backdrop = backdrop,
+                screenWpx = screenWpx,
+                screenHpx = screenHpx,
+                onDismiss = { popup = null },
+                onToggleFavorite = {
+                    if (favorites.contains(state.app.key)) {
+                        favorites.remove(state.app.key)
+                    } else {
+                        favorites.add(state.app.key)
+                    }
+                    persistAll()
+                    popup = null
+                },
+                onAddToFolder = { folderId ->
+                    popup = null
+                    addToFolder(state.app, folderId)
+                },
+                onRemoveFromFolder = {
+                    val fid = state.fromFolderId
+                    popup = null
+                    if (fid != null) removeFromFolder(state.app, fid)
+                },
             )
         }
     }
@@ -1145,52 +1330,81 @@ private fun AuroraHome() {
         }
     }
 
-    menuApp?.let { app ->
-        val isFav = favorites.contains(app.key)
+    folderMenu?.let { folder ->
         Dialog(
-            onDismissRequest = { menuApp = null },
+            onDismissRequest = { folderMenu = null },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            val p = remember { Animatable(0f) }
-            LaunchedEffect(Unit) { p.animateTo(1f, glassSpring()) }
-            CardSurface(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 28.dp)
-                    .graphicsLayer {
-                        val v = p.value
-                        alpha = v.coerceIn(0f, 1f)
-                        scaleX = 0.98f + 0.02f * v
-                        scaleY = 0.95f + 0.05f * v
-                        transformOrigin = TransformOrigin(0.5f, 0.5f)
-                    }
-            ) {
+            CardSurface(Modifier.fillMaxWidth().padding(horizontal = 28.dp)) {
                 Column {
-                    Text(app.label, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text(folder.name, color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        if (isFav) "Remover dos favoritos?" else "Adicionar aos favoritos?",
+                        "${folder.appKeys.size} app(s) nesta pasta",
                         color = InkSoft, fontSize = 14.sp,
                     )
                     Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = {
-                            menuApp = null
-                            try {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                                        .setData(Uri.parse("package:${app.pkg}"))
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            } catch (_: Exception) { }
-                        }) { Text("Detalhes", color = InkSoft) }
+                            folderMenu = null
+                            deleteFolder(folder)
+                        }) { Text("Excluir pasta", color = InkSoft) }
                         Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { menuApp = null }) { Text("Cancelar", color = InkSoft) }
+                        TextButton(onClick = { folderMenu = null }) {
+                            Text("Cancelar", color = InkSoft)
+                        }
                         TextButton(onClick = {
-                            if (isFav) favorites.remove(app.key) else favorites.add(app.key)
-                            FavoritesStore(context).save(favorites)
-                            menuApp = null
-                        }) { Text(if (isFav) "Remover" else "Favoritar", color = Accent) }
+                            folderMenu = null
+                            renameFolder = folder
+                        }) { Text("Renomear", color = Accent) }
+                    }
+                }
+            }
+        }
+    }
+
+    renameFolder?.let { folder ->
+        var name by remember(folder.id) { mutableStateOf(folder.name) }
+        Dialog(
+            onDismissRequest = { renameFolder = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            CardSurface(Modifier.fillMaxWidth().padding(horizontal = 28.dp)) {
+                Column {
+                    Text("Nome da pasta", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Ink.copy(alpha = 0.55f),
+                            unfocusedBorderColor = Ink.copy(alpha = 0.22f),
+                            focusedTextColor = Ink,
+                            unfocusedTextColor = Ink,
+                            focusedContainerColor = Color.White.copy(alpha = 0.20f),
+                            unfocusedContainerColor = Color.White.copy(alpha = 0.12f),
+                            cursorColor = Accent,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { renameFolder = null }) {
+                            Text("Cancelar", color = InkSoft)
+                        }
+                        TextButton(onClick = {
+                            val idx = folders.indexOfFirst { it.id == folder.id }
+                            if (idx >= 0) {
+                                folders[idx] = folders[idx].copy(
+                                    name = name.trim().ifBlank { "Pasta" },
+                                )
+                                persistAll()
+                            }
+                            renameFolder = null
+                        }) { Text("Salvar", color = Accent) }
                     }
                 }
             }
@@ -1276,7 +1490,7 @@ private fun AppsListContent(
     listState: androidx.compose.foundation.lazy.LazyListState,
     enabled: Boolean,
     onOpen: (AppEntry) -> Unit,
-    onLongPress: (AppEntry) -> Unit,
+    onLongPress: (AppEntry, Offset) -> Unit,
 ) {
     val filtered = remember(apps, query) {
         if (query.isBlank()) apps
@@ -1498,14 +1712,16 @@ private fun HojeContent(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FavoritosContent(
-    favorites: List<AppEntry>,
+    items: List<FavItem>,
     enabled: Boolean,
-    onOpen: (AppEntry) -> Unit,
-    onLongPress: (AppEntry) -> Unit,
+    onOpenApp: (AppEntry) -> Unit,
+    onOpenFolder: (Folder) -> Unit,
+    onLongPressApp: (AppEntry, Offset) -> Unit,
+    onLongPressFolder: (Folder) -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
             Text("Favoritos", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            if (favorites.isEmpty()) {
+            if (items.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text(
                         "Toque numa letra ao lado e segure um app pra favoritar.",
@@ -1513,33 +1729,40 @@ private fun FavoritosContent(
                     )
                 }
             } else {
-                // Poucos favoritos: respiro com teto, agrupados com
-                // elegancia (nada de vao gigante entre 3 itens).
-                // Muitos: distribui pela altura pra nao estourar.
                 Column(
                     Modifier.weight(1f).fillMaxWidth()
-                        .padding(top = if (favorites.size <= 5) 14.dp else 0.dp),
-                    verticalArrangement = if (favorites.size <= 5) {
+                        .padding(top = if (items.size <= 5) 14.dp else 0.dp),
+                    verticalArrangement = if (items.size <= 5) {
                         Arrangement.spacedBy(20.dp)
                     } else {
                         Arrangement.SpaceEvenly
                     },
                 ) {
-                    favorites.forEach { app ->
-                        AppRow(app, enabled, onOpen, onLongPress)
+                    items.forEach { item ->
+                        when (item) {
+                            is FavItem.App -> AppRow(
+                                item.app, enabled, onOpenApp, onLongPressApp,
+                            )
+                            is FavItem.Fld -> FolderRow(
+                                item.folder, item.apps, enabled,
+                                onOpenFolder, onLongPressFolder,
+                            )
+                        }
                     }
                 }
             }
         }
 }
 
+/** Linha da pasta: icone de vidro com mini-icones dos apps dentro. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppRow(
-    app: AppEntry,
-    enabled: Boolean = true,
-    onOpen: (AppEntry) -> Unit,
-    onLongPress: (AppEntry) -> Unit,
+private fun FolderRow(
+    folder: Folder,
+    apps: List<AppEntry>,
+    enabled: Boolean,
+    onOpen: (Folder) -> Unit,
+    onLongPress: (Folder) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -1552,9 +1775,72 @@ private fun AppRow(
                 enabled = enabled,
                 interactionSource = interaction,
                 indication = null,
-                onClick = { onOpen(app) },
-                onLongClick = { onLongPress(app) },
+                onClick = { onOpen(folder) },
+                onLongClick = { onLongPress(folder) },
             )
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Color.White.copy(alpha = 0.22f))
+                .border(1.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(11.dp))
+                .padding(5.dp),
+        ) {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                repeat(2) { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        repeat(2) { col ->
+                            val app = apps.getOrNull(row * 2 + col)
+                            if (app?.icon != null) {
+                                Image(
+                                    app.icon, contentDescription = null,
+                                    Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)),
+                                )
+                            } else {
+                                Box(
+                                    Modifier.size(12.dp).clip(RoundedCornerShape(3.dp))
+                                        .background(Color.White.copy(alpha = 0.35f))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(folder.name, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(8.dp))
+        Text("${apps.size}", color = InkSoft, fontSize = 12.sp)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AppRow(
+    app: AppEntry,
+    enabled: Boolean = true,
+    onOpen: (AppEntry) -> Unit,
+    onLongPress: (AppEntry, Offset) -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    var rowPos by remember { mutableStateOf(Offset.Zero) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { rowPos = it.positionInRoot() }
+            .glassSquash(pressed)
+            .clip(RoundedCornerShape(14.dp))
+            .pointerInput(app.key, enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(
+                    onTap = { onOpen(app) },
+                    onLongPress = { offset -> onLongPress(app, rowPos + offset) },
+                )
+            }
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1686,22 +1972,24 @@ private fun AppListRow(
     isFavorite: Boolean,
     enabled: Boolean,
     onOpen: (AppEntry) -> Unit,
-    onLongPress: (AppEntry) -> Unit,
+    onLongPress: (AppEntry, Offset) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    var rowPos by remember { mutableStateOf(Offset.Zero) }
     Row(
         Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowPos = it.positionInRoot() }
             .glassSquash(pressed)
             .clip(RoundedCornerShape(14.dp))
-            .combinedClickable(
-                enabled = enabled,
-                interactionSource = interaction,
-                indication = null,
-                onClick = { onOpen(app) },
-                onLongClick = { onLongPress(app) },
-            )
+            .pointerInput(app.key, enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(
+                    onTap = { onOpen(app) },
+                    onLongPress = { offset -> onLongPress(app, rowPos + offset) },
+                )
+            }
             .padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1923,6 +2211,259 @@ private fun NotificationCard(item: NotifItem, backdrop: GlassBackdrop?, onClose:
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Pasta aberta (0.5.0): morfa na mesma tela com o material glass,
+ * superficie exclusiva -- a home some atras, tocar fora ou voltar
+ * fecha com o mesmo elastico sutil.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderOverlay(
+    folder: Folder,
+    apps: List<AppEntry>,
+    morph: () -> Float,
+    backdrop: GlassBackdrop?,
+    onClose: () -> Unit,
+    onOpenApp: (AppEntry) -> Unit,
+    onLongPressApp: (AppEntry, Offset) -> Unit,
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = (morph() * 0.55f).coerceIn(0f, 0.55f) }
+            .background(Color(0xFF10131F))
+            .clickable { onClose() }
+    )
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 20.dp)
+            .graphicsLayer {
+                val v = morph()
+                alpha = ((v - 0.25f) * 1.8f).coerceIn(0f, 1f)
+                scaleX = 0.97f + 0.03f * v
+                scaleY = 0.94f + 0.06f * v
+                transformOrigin = TransformOrigin(0.5f, 0.72f)
+            },
+        verticalArrangement = Arrangement.Bottom,
+    ) {
+        CardSurface(Modifier.fillMaxWidth(), backdrop = backdrop) {
+            Column {
+                Text(folder.name, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(16.dp))
+                if (apps.isEmpty()) {
+                    Text("Pasta vazia.", color = InkSoft, fontSize = 15.sp)
+                } else {
+                    apps.chunked(4).forEach { rowApps ->
+                        Row(Modifier.fillMaxWidth()) {
+                            rowApps.forEach { app ->
+                                var cellPos by remember(app.key) { mutableStateOf(Offset.Zero) }
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .onGloballyPositioned { cellPos = it.positionInRoot() }
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .pointerInput(app.key) {
+                                            detectTapGestures(
+                                                onTap = { onOpenApp(app) },
+                                                onLongPress = { offset ->
+                                                    onLongPressApp(app, cellPos + offset)
+                                                },
+                                            )
+                                        }
+                                        .padding(vertical = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    if (app.icon != null) {
+                                        Image(
+                                            app.icon, contentDescription = null,
+                                            Modifier.size(44.dp).clip(RoundedCornerShape(11.dp)),
+                                        )
+                                    } else {
+                                        Box(
+                                            Modifier.size(44.dp).clip(RoundedCornerShape(11.dp))
+                                                .background(Ink.copy(alpha = 0.18f))
+                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        app.label, color = Ink, fontSize = 12.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+                            repeat(4 - rowApps.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "‹ fechar",
+                    color = InkSoft, fontSize = 14.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onClose() }
+                        .padding(vertical = 8.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+/** Atalhos reais do app (deep shortcuts) via LauncherApps, se houver. */
+private fun loadShortcuts(context: Context, pkg: String): List<ShortcutInfo> = try {
+    val launcherApps = context.getSystemService(LauncherApps::class.java)
+    val query = LauncherApps.ShortcutQuery()
+        .setPackage(pkg)
+        .setQueryFlags(
+            LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
+        )
+    launcherApps?.getShortcuts(query, Process.myUserHandle()).orEmpty()
+        .filter { it.isEnabled }
+        .take(4)
+} catch (_: Throwable) { emptyList() }
+
+/**
+ * Popup de vidro (0.5.0): nasce do ponto tocado esticando sutil, com
+ * atalhos reais, favoritar, pasta, informacoes e desinstalar. Veu
+ * proprio atras -- sem fantasma sobre a home.
+ */
+@Composable
+private fun AppPopup(
+    state: PopupState,
+    folders: List<Folder>,
+    isFavorite: Boolean,
+    backdrop: GlassBackdrop?,
+    screenWpx: Float,
+    screenHpx: Float,
+    onDismiss: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToFolder: (String?) -> Unit,
+    onRemoveFromFolder: () -> Unit,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val app = state.app
+    var shortcuts by remember(app.pkg) { mutableStateOf<List<ShortcutInfo>>(emptyList()) }
+    LaunchedEffect(app.pkg) {
+        shortcuts = withContext(Dispatchers.IO) { loadShortcuts(context, app.pkg) }
+    }
+    val p = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { p.animateTo(1f, glassSpring()) }
+    val popupWpx = with(density) { 300.dp.toPx() }
+    val xPx = (state.anchor.x - popupWpx / 2)
+        .coerceIn(with(density) { 16.dp.toPx() }, screenWpx - popupWpx - with(density) { 16.dp.toPx() })
+    val yPx = (state.anchor.y - with(density) { 24.dp.toPx() })
+        .coerceIn(with(density) { 48.dp.toPx() }, screenHpx * 0.52f)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = (p.value * 0.42f).coerceIn(0f, 0.42f) }
+            .background(Color(0xFF10131F))
+            .clickable { onDismiss() }
+    )
+    CardSurface(
+        modifier = Modifier
+            .offset { IntOffset(xPx.toInt(), yPx.toInt()) }
+            .width(300.dp)
+            .graphicsLayer {
+                val v = p.value
+                alpha = v.coerceIn(0f, 1f)
+                scaleX = 0.92f + 0.08f * v
+                scaleY = 0.86f + 0.14f * v
+                transformOrigin = TransformOrigin(
+                    ((state.anchor.x - xPx) / popupWpx).coerceIn(0f, 1f), 0f,
+                )
+            },
+        backdrop = backdrop,
+        backdropOffset = { Offset(xPx, yPx) },
+    ) {
+        Column {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (app.icon != null) {
+                    Image(
+                        app.icon, contentDescription = null,
+                        Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
+                Text(
+                    app.label, color = Ink, fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (shortcuts.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                shortcuts.forEach { shortcut ->
+                    val label = (shortcut.shortLabel ?: shortcut.longLabel ?: "")
+                        .toString()
+                    if (label.isNotBlank()) {
+                        TextButton(onClick = {
+                            try {
+                                context.getSystemService(LauncherApps::class.java)
+                                    ?.startShortcut(shortcut, null, null)
+                            } catch (_: Throwable) { }
+                            onDismiss()
+                        }) { Text("↗ $label", color = Ink, fontSize = 15.sp) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.14f)))
+            Spacer(Modifier.height(6.dp))
+            TextButton(onClick = onToggleFavorite) {
+                Text(
+                    if (isFavorite) "Remover dos favoritos" else "Favoritar",
+                    color = Ink, fontSize = 15.sp,
+                )
+            }
+            if (state.fromFolderId != null) {
+                TextButton(onClick = onRemoveFromFolder) {
+                    Text("Remover da pasta", color = Ink, fontSize = 15.sp)
+                }
+            }
+            TextButton(onClick = { onAddToFolder(null) }) {
+                Text("Nova pasta com este app", color = Ink, fontSize = 15.sp)
+            }
+            folders.forEach { folder ->
+                if (folder.id != state.fromFolderId) {
+                    TextButton(onClick = { onAddToFolder(folder.id) }) {
+                        Text("Adicionar à pasta ${folder.name}", color = Ink, fontSize = 15.sp)
+                    }
+                }
+            }
+            TextButton(onClick = {
+                onDismiss()
+                try {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                            .setData(Uri.parse("package:${app.pkg}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (_: Exception) { }
+            }) { Text("Informações do app", color = Ink, fontSize = 15.sp) }
+            TextButton(onClick = {
+                onDismiss()
+                try {
+                    context.startActivity(
+                        Intent(Intent.ACTION_DELETE)
+                            .setData(Uri.parse("package:${app.pkg}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (_: Exception) { }
+            }) { Text("Desinstalar", color = InkSoft, fontSize = 15.sp) }
         }
     }
 }

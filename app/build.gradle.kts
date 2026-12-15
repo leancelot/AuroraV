@@ -10,8 +10,8 @@ android {
         applicationId = "app.aurorav.next"
         minSdk = 28
         targetSdk = 37
-        versionCode = 11
-        versionName = "0.4.2-novo"
+        versionCode = 12
+        versionName = "0.5.0-novo"
     }
     // App novo isolado: fontes proprias, sem codigo do Grace.
     sourceSets {
