@@ -795,6 +795,41 @@ private fun decodeSampled(file: File, maxDim: Int): Bitmap? {
     )
 }
 
+/** Box blur separavel com janela deslizante (3 passadas ~ gaussiano). */
+private fun boxBlurBitmap(src: Bitmap, radius: Int): Bitmap {
+    val w = src.width; val h = src.height
+    var px = IntArray(w * h)
+    src.getPixels(px, 0, w, 0, 0, w, h)
+    fun pass(horizontal: Boolean) {
+        val out = IntArray(w * h)
+        val lines = if (horizontal) h else w
+        val len = if (horizontal) w else h
+        for (line in 0 until lines) {
+            var r = 0; var g = 0; var b = 0
+            fun idx(i: Int): Int {
+                val c = i.coerceIn(0, len - 1)
+                return if (horizontal) line * w + c else c * w + line
+            }
+            for (i in -radius..radius) {
+                val c = px[idx(i)]
+                r += (c shr 16) and 0xFF; g += (c shr 8) and 0xFF; b += c and 0xFF
+            }
+            val div = radius * 2 + 1
+            for (i in 0 until len) {
+                out[idx(i)] = (0xFF shl 24) or ((r / div) shl 16) or
+                    ((g / div) shl 8) or (b / div)
+                val cOut = px[idx(i - radius)]; val cIn = px[idx(i + radius + 1)]
+                r += ((cIn shr 16) and 0xFF) - ((cOut shr 16) and 0xFF)
+                g += ((cIn shr 8) and 0xFF) - ((cOut shr 8) and 0xFF)
+                b += (cIn and 0xFF) - (cOut and 0xFF)
+            }
+        }
+        px = out
+    }
+    repeat(3) { pass(true); pass(false) }
+    return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+}
+
 private fun loadGlassBackdrop(context: Context, screenW: Int, screenH: Int): GlassBackdrop? {
     if (screenW <= 0 || screenH <= 0) return null
     return try {
@@ -828,8 +863,9 @@ private fun loadGlassBackdrop(context: Context, screenW: Int, screenH: Int): Gla
         val srcH = src.height
         // Recorte central na proporcao da tela, em 1/3 da resolucao:
         // base do desfoque forte (raio ~20dp: detalhe some, cor fica).
-        val targetW = (screenW / 3).coerceAtLeast(120)
-        val targetH = (screenH / 3).coerceAtLeast(213)
+        // 1.1.0: metade da resolucao + blur de verdade (sem pixelado).
+        val targetW = (screenW / 2).coerceAtLeast(180)
+        val targetH = (screenH / 2).coerceAtLeast(320)
         val targetAspect = targetW.toFloat() / targetH
         val srcAspect = srcW.toFloat() / srcH
         val cropW: Int
@@ -851,14 +887,10 @@ private fun loadGlassBackdrop(context: Context, screenW: Int, screenH: Int): Gla
         Canvas(saturated).drawBitmap(
             crop, Rect(0, 0, cropW, cropH), Rect(0, 0, targetW, targetH), paint,
         )
-        // Desfoque forte por downscale/upscale, em cache, nada por quadro.
-        var blurred = saturated
-        repeat(2) {
-            val small = Bitmap.createScaledBitmap(
-                blurred, (targetW / 6).coerceAtLeast(16), (targetH / 6).coerceAtLeast(28), true,
-            )
-            blurred = Bitmap.createScaledBitmap(small, targetW, targetH, true)
-        }
+        // Desfoque cinematografico (1.1.0): box blur separavel em 3
+        // passadas sobre a imagem em meia resolucao -- suave, sem os
+        // blocos pixelados do downscale grosseiro. Uma vez, em cache.
+        val blurred = boxBlurBitmap(saturated, radius = 14)
         // Normalizacao (0.8.0), uma vez em cache via LUT por canal:
         // claro = brilho x1,16 + levantamento de sombras (gamma ~0,72),
         // pra o veu branco 0,22 nao apagar a cor; escuro = brilho x0,94.
@@ -1399,6 +1431,10 @@ private fun AuroraHome() {
     var eventOn by remember { mutableStateOf(store0.bool("event_on", true)) }
     var alphabetHome by remember { mutableStateOf(store0.bool("alphabet_home", store0.bool("alphabet_on", true))) }
     var alphabetApps by remember { mutableStateOf(store0.bool("alphabet_apps", true)) }
+    // 1.1.0: estilo do alfabeto (0 pilula, 1 discreto) e espacamento
+    // da lista de apps (0 compacto, 1 confortavel).
+    var alphabetStyle by remember { mutableStateOf(store0.int("alphabet_style", 0)) }
+    var listSpacing by remember { mutableStateOf(store0.int("list_spacing", 1)) }
     var layoutFull by remember { mutableStateOf(store0.bool("layout_full", false)) }
     var appFont by remember { mutableStateOf(store0.float("app_font", 18f).coerceIn(14f, 22f)) }
     var glassShine by remember { mutableStateOf(store0.bool("glass_shine", true)) }
@@ -2000,7 +2036,7 @@ private fun AuroraHome() {
             layoutFull -> screenH * 0.27f
             else -> screenH * ((cardHeightPct - 0.02f) * 28f / 76f)
         }
-        val topHeight = homeTop + (screenH * 0.13f - homeTop) * mv
+        val topHeight = homeTop + (screenH * 0.165f - homeTop) * mv
         val homeColumn = if (layoutFull) screenH * 0.93f else screenH * cardHeightPct
         val columnHeight = homeColumn + (screenH * 0.88f - homeColumn) * mv
         // Percurso do dedo pra gaveta inteira e decisoes ao soltar.
@@ -2072,6 +2108,32 @@ private fun AuroraHome() {
                     .glassShineSweep()
             )
         }
+        // Toque cinematografico (1.1.0): vinheta suave nas bordas +
+        // degradê amanhecer (rosa/dourado) sobre o vidro, sem tocar
+        // nos gestos. Lido na fase de desenho.
+        Box(
+            Modifier.fillMaxSize().drawBehind {
+                drawRect(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.20f),
+                        ),
+                        center = Offset(size.width / 2f, size.height * 0.42f),
+                        radius = size.maxDimension * 0.78f,
+                    )
+                )
+                drawRect(
+                    Brush.verticalGradient(
+                        0f to Color(0xFFF2C46D).copy(alpha = 0.07f),
+                        0.35f to Color(0xFFE8A0B4).copy(alpha = 0.045f),
+                        0.75f to Color.Transparent,
+                        1f to Color(0xFF0B1020).copy(alpha = 0.10f),
+                    )
+                )
+            }
+        )
         // Veu suave atras dos cards no modo apps (legibilidade), lido na
         // fase de desenho: nao recompoe a arvore durante a animacao.
         Box(
@@ -2291,6 +2353,10 @@ private fun AuroraHome() {
                                     launchCounted(app)
                                 },
                                 onLongPress = { app, anchor -> popup = PopupState(app, anchor) },
+                                listSpacing = listSpacing,
+                                onOpenAuroraSettings = {
+                                    GlassSound.play(true); showSettings = true
+                                },
                             )
                         }
                     }
@@ -2349,8 +2415,9 @@ private fun AuroraHome() {
                     end = if (leftHanded) 0.dp else 4.dp,
                     bottom = screenH * 0.09f,
                 )
-                .width(30.dp)
-                .height(screenH * 0.62f),
+                .width(34.dp)
+                .height(screenH * 0.68f),
+            style = alphabetStyle,
             onLetter = { letter -> openApps(letter, false) },
             backdrop = backdrop,
             backdropOffset = {
@@ -2397,48 +2464,8 @@ private fun AuroraHome() {
             }
         }
 
-        // Acesso rapido ao tamanho da fonte (0.7.0): A- / A+ no canto
-        // oposto ao alfabeto, sem precisar abrir as configuracoes.
-        if (!notifMode && openFolderId == null && !showSettings) {
-            Row(
-                Modifier
-                    .align(if (leftHanded) Alignment.BottomEnd else Alignment.BottomStart)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf("A−" to -1f, "A+" to 1f).forEach { (label, delta) ->
-                    Box(
-                        Modifier.size(40.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color.White.copy(alpha = if (layoutFull) 0.14f else 0.22f))
-                            .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
-                            .clickable {
-                                appFont = (appFont + delta).coerceIn(14f, 22f)
-                                store0.saveFloat("app_font", appFont)
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) { Text(label, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
-                }
-            }
-        }
-
-        // Engrenagem discreta (0.6.0): abre as configuracoes.
-        if (!appsMode && !notifMode && openFolderId == null && !showSettings) {
-            Box(
-                Modifier
-                    .align(if (leftHanded) Alignment.TopEnd else Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(19.dp))
-                    .background(Color.White.copy(alpha = 0.22f))
-                    .border(1.dp, Color.White.copy(alpha = 0.70f), RoundedCornerShape(19.dp))
-                    .clickable { GlassSound.play(true); showSettings = true },
-                contentAlignment = Alignment.Center,
-            ) { Text("\u2699", color = Ink, fontSize = 17.sp) }
-        }
-
+        // 1.1.0: home limpa -- sem engrenagem nem A-/A+ na tela.
+        // Configuracoes vivem como ultimo item da lista de apps.
         // Area de configuracao (0.6.0): superficie exclusiva de vidro,
         // minimalista -- categorias como cards espacados, so o essencial.
         if (settingsMounted) {
@@ -2482,6 +2509,10 @@ private fun AuroraHome() {
                 onAlphabetHome = { alphabetHome = it; store0.saveBool("alphabet_home", it) },
                 alphabetApps = alphabetApps,
                 onAlphabetApps = { alphabetApps = it; store0.saveBool("alphabet_apps", it) },
+                alphabetStyle = alphabetStyle,
+                onAlphabetStyle = { alphabetStyle = it; store0.saveInt("alphabet_style", it) },
+                listSpacing = listSpacing,
+                onListSpacing = { listSpacing = it; store0.saveInt("list_spacing", it) },
                 searchKeyboard = searchKeyboard,
                 onSearchKeyboard = { searchKeyboard = it; store0.saveBool("search_keyboard", it) },
                 notifAccess = hasNotificationAccess(context),
@@ -2781,7 +2812,7 @@ private fun SearchContent(
             Text(
                 "‹",
                 color = Ink,
-                fontSize = 30.sp,
+                fontSize = 34.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(enabled = enabled) { onClose() }
@@ -2791,11 +2822,19 @@ private fun SearchContent(
                 value = query,
                 onValueChange = onQuery,
                 enabled = enabled,
-                placeholder = { Text("Buscar", color = InkSoft) },
+                placeholder = {
+                    Text("Buscar", color = InkSoft, fontSize = 19.sp)
+                },
+                leadingIcon = {
+                    Text("⌕", color = InkSoft, fontSize = 24.sp)
+                },
+                textStyle = androidx.compose.ui.text.TextStyle(
+                    fontSize = 19.sp, color = Ink,
+                ),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Ink.copy(alpha = 0.55f),
                     unfocusedBorderColor = Ink.copy(alpha = 0.22f),
@@ -2809,6 +2848,7 @@ private fun SearchContent(
                 ),
                 modifier = Modifier
                     .weight(1f)
+                    .height(66.dp)
                     .onFocusChanged { searchFocused = it.isFocused }
                     .glassSquash(searchFocused, squashY = 1.02f)
                     .focusRequester(focus),
@@ -2818,11 +2858,11 @@ private fun SearchContent(
                 Text(letter, color = Accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             "Apps, contatos, compromissos · arraste pra baixo pra fechar",
-            color = InkSoft, fontSize = 11.sp,
-            modifier = Modifier.padding(start = 40.dp),
+            color = InkSoft, fontSize = 12.5.sp,
+            modifier = Modifier.padding(start = 44.dp, top = 2.dp),
         )
     }
 }
@@ -2902,6 +2942,8 @@ private fun AppsListContent(
     onAction: (UniversalAction) -> Unit = {},
     onOpen: (AppEntry) -> Unit,
     onLongPress: (AppEntry, Offset) -> Unit,
+    listSpacing: Int = 1,
+    onOpenAuroraSettings: () -> Unit = {},
 ) {
     val filtered = remember(apps, query) {
         if (query.isBlank()) apps
@@ -3014,16 +3056,83 @@ private fun AppsListContent(
             }
             grouped.forEach { (letter, list) ->
                 item(key = "h-$letter", contentType = "header") {
-                    Text(
-                        letter,
-                        color = Accent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
+                    // Cabecalho de letra claro (1.1.0): circulo de vidro
+                    // com a letra + fio fino, secoes bem separadas.
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .padding(top = if (listSpacing == 1) 18.dp else 10.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(26.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(Accent.copy(alpha = 0.16f))
+                                .border(1.dp, Accent.copy(alpha = 0.35f), RoundedCornerShape(13.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(letter, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Box(Modifier.weight(1f).height(1.dp).background(Ink.copy(alpha = 0.12f)))
+                        Spacer(Modifier.width(10.dp))
+                        Text("${list.size}", color = InkSoft, fontSize = 11.sp)
+                    }
                 }
                 items(list, key = { it.key }, contentType = { "app" }) { app ->
-                    AppListRow(app, favorites.contains(app.key), enabled, onOpen, onLongPress)
+                    AppListRow(
+                        app, favorites.contains(app.key), enabled, onOpen, onLongPress,
+                        comfortable = listSpacing == 1,
+                    )
+                }
+            }
+            // Ultimo item do menu (1.1.0): Configuracoes do Aurora.
+            if (query.isBlank() ||
+                "configuracoes do aurora".contains(normalize(query)) ||
+                normalize(query).let { it.isNotBlank() && "configuracoes aurora".contains(it) }
+            ) {
+                item(key = "aurora-settings", contentType = "settings") {
+                    Column {
+                        Spacer(Modifier.height(22.dp))
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.12f)))
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(enabled = enabled) { onOpenAuroraSettings() }
+                                .padding(vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier.size(34.dp)
+                                    .clip(RoundedCornerShape(17.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.35f),
+                                                Color.White.copy(alpha = 0.14f),
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        1.dp, Color.White.copy(alpha = 0.65f),
+                                        RoundedCornerShape(17.dp),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) { Text("⚙", color = Ink, fontSize = 18.sp) }
+                            Spacer(Modifier.width(14.dp))
+                            Column {
+                                Text(
+                                    "Configurações do Aurora", color = Ink,
+                                    fontSize = AuroraPerf.appFont.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    "aparência, alfabeto, animações e mais",
+                                    color = InkSoft, fontSize = 12.sp,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
+                    }
                 }
             }
         }
@@ -3245,7 +3354,8 @@ private fun HojeContent(
                 time,
                 color = Ink,
                 fontSize = 52.sp,
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.Light,
+                letterSpacing = 1.5.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3669,6 +3779,7 @@ private fun AppRow(
 private fun AlphabetRail(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    style: Int = 0,
     onLetter: (String) -> Unit,
     backdrop: GlassBackdrop? = null,
     backdropOffset: () -> Offset = { Offset.Zero },
@@ -3697,25 +3808,32 @@ private fun AlphabetRail(
             onLetter(letters[idx])
         }
     }
+    // Homogeneo e adepto (1.1.0): mesmo material dos cards, letras
+    // uniformes com respiro confortavel. Estilo 1 = discreto, sem
+    // pilula (so as letras sobre o vidro da tela).
     Column(
         modifier
-            .clip(RoundedCornerShape(16.dp))
-            .glassBackdrop(backdrop, backdropOffset)
-            .background(
-                if (AuroraPerf.darkSheet) Color(0xFF0B1020).copy(alpha = 0.26f)
-                else Color.White.copy(alpha = if (backdrop != null) 0.22f else 0.34f)
-            )
-            .border(
-                1.25.dp,
-                Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.85f),
-                        Color.White.copy(alpha = 0.28f),
+            .clip(RoundedCornerShape(17.dp))
+            .then(
+                if (style == 1) Modifier
+                else Modifier
+                    .glassBackdrop(backdrop, backdropOffset)
+                    .background(
+                        if (AuroraPerf.darkSheet) Color(0xFF0B1020).copy(alpha = 0.22f)
+                        else Color.White.copy(alpha = if (backdrop != null) 0.18f else 0.30f)
                     )
-                ),
-                RoundedCornerShape(16.dp),
+                    .border(
+                        1.dp,
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.70f),
+                                Color.White.copy(alpha = 0.22f),
+                            )
+                        ),
+                        RoundedCornerShape(17.dp),
+                    )
             )
-            .padding(vertical = 6.dp)
+            .padding(vertical = 10.dp)
             // Gesto unico do trilho inteiro (tocar ou arrastar): sem clique
             // por letra disputando o gesto nem recompondo a lista.
             .pointerInput(letters, enabled) {
@@ -3749,8 +3867,8 @@ private fun AlphabetRail(
             val isActive = index == activeIndex
             Text(
                 letter,
-                color = Ink.copy(alpha = if (isActive) 1f else 0.72f),
-                fontSize = 10.5.sp,
+                color = Ink.copy(alpha = if (isActive) 1f else 0.78f),
+                fontSize = 11.sp,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
@@ -3789,6 +3907,7 @@ private fun AppListRow(
     enabled: Boolean,
     onOpen: (AppEntry) -> Unit,
     onLongPress: (AppEntry, Offset) -> Unit,
+    comfortable: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -3806,11 +3925,11 @@ private fun AppListRow(
                     onLongPress = { offset -> onLongPress(app, rowPos + offset) },
                 )
             }
-            .padding(vertical = 7.dp),
+            .padding(vertical = if (comfortable) 11.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (app.icon != null) {
-            Image(app.icon, contentDescription = null, Modifier.size(28.dp))
+            Image(app.icon, contentDescription = null, Modifier.size(if (comfortable) 32.dp else 28.dp))
         } else {
             Box(Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)).background(Accent.copy(alpha = 0.35f)))
         }
@@ -4534,6 +4653,8 @@ private fun SettingsSurface(
     glassShine: Boolean, onGlassShine: (Boolean) -> Unit,
     alphabetHome: Boolean, onAlphabetHome: (Boolean) -> Unit,
     alphabetApps: Boolean, onAlphabetApps: (Boolean) -> Unit,
+    alphabetStyle: Int = 0, onAlphabetStyle: (Int) -> Unit = {},
+    listSpacing: Int = 1, onListSpacing: (Int) -> Unit = {},
     searchKeyboard: Boolean, onSearchKeyboard: (Boolean) -> Unit,
     notifAccess: Boolean,
     notifCenterOn: Boolean, onNotifCenter: (Boolean) -> Unit,
@@ -4739,6 +4860,16 @@ private fun SettingsSurface(
                     SettingsCard("Alfabeto e busca", backdrop) {
                         SettingsToggle("Alfabeto na tela inicial", alphabetHome, onAlphabetHome)
                         SettingsToggle("Alfabeto na lista de apps", alphabetApps, onAlphabetApps)
+                        SettingsSegmented(
+                            "Estilo do alfabeto",
+                            listOf("Pílula", "Discreto"),
+                            alphabetStyle, onAlphabetStyle,
+                        )
+                        SettingsSegmented(
+                            "Espaçamento da lista",
+                            listOf("Compacto", "Confortável"),
+                            listSpacing, onListSpacing,
+                        )
                         SettingsToggle("Busca abre com teclado", searchKeyboard, onSearchKeyboard)
                     }
                 }
@@ -4805,7 +4936,7 @@ private fun SettingsSurface(
                         Text("Aurora V", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(4.dp))
                         Text("O amanhecer, através do vidro.", color = InkSoft, fontSize = 14.sp)
-                        Text("Versão 1.0.0", color = InkSoft, fontSize = 13.sp)
+                        Text("Versão 1.1.0", color = InkSoft, fontSize = 13.sp)
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "Launcher feito do zero, leve e privado: " +
