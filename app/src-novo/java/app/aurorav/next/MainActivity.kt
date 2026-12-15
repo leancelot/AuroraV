@@ -3,6 +3,7 @@ package app.aurorav.next
 import android.Manifest
 import android.app.Activity
 import android.content.ComponentName
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -27,7 +28,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Process
 import android.os.PowerManager
+import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.provider.ContactsContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -36,9 +39,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -97,6 +101,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,7 +115,13 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
@@ -147,6 +158,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -157,9 +169,11 @@ data class AppEntry(val label: String, val norm: String, val pkg: String, val cl
 
 // Veu do vidro (0.3.2): o wallpaper desfocado vai clipado dentro do
 // card (GlassBackdrop); sem ele, o fallback claro mantem o texto legivel.
-private val Ink = Color(0xFF1D1B16)
-private val InkSoft = Color(0xFF5A554B)
-private val Accent = Color(0xFFB7791F)
+// No modo tela inteira (0.7.0) a folha e escura e o texto clareia;
+// nas outras superficies (configuracoes/popup/pasta) volta ao escuro.
+private val Ink: Color get() = if (AuroraPerf.darkSheet) Color(0xFFF7F2E7) else Color(0xFF1D1B16)
+private val InkSoft: Color get() = if (AuroraPerf.darkSheet) Color(0xFFCFC8B8) else Color(0xFF5A554B)
+private val Accent: Color get() = if (AuroraPerf.darkSheet) Color(0xFFF2C46D) else Color(0xFFB7791F)
 
 /**
  * Animacoes de vidro liquido: deformacao elastica (squash & stretch) com
@@ -173,8 +187,22 @@ private object AuroraPerf {
     var elastic = 1 // 0 desligado, 1 sutil, 2 normal
     var reduceMotion = false
     var haptics = true
-    var glassVeil = 0.15f // intensidade do veu do vidro
+    var glassVeil = 0.22f // veu claro padrao (calibracao 0.8.0); slider modula em torno dele
+    var darkSheet = false // modo tela inteira (0.7.0)
+    var appFont = 18f // fonte de favoritos/apps em sp (0.7.0)
+    var glassShine = true // brilho vivo do vidro (0.7.0)
     val motionOff: Boolean get() = reduced || reduceMotion || elastic == 0
+}
+
+/** Tique fino (0.8.0), respeitando o toggle de haptica. */
+@Composable
+private fun rememberHapticTick(): () -> Unit {
+    val haptics = LocalHapticFeedback.current
+    return {
+        if (AuroraPerf.haptics) try {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        } catch (_: Exception) { }
+    }
 }
 
 /** Sombra de texto sutil (0.6.0): legibilidade sobre foto clara sem fosco. */
@@ -255,8 +283,17 @@ private fun Modifier.glassStretchDrag(
     state: GlassStretchState,
     onSwipeUp: () -> Unit = {},
     onSwipeDown: () -> Unit = {},
+    // Gaveta 1:1 (0.8.0): progresso continuo do arrasto vertical e
+    // decisao ao soltar (totalX, totalY em px, velocidade Y em px/s).
+    // Quando presentes, substituem os swipes por limiar.
+    onDragY: ((Float, Float, Float) -> Unit)? = null,
+    onDragYEnd: ((Float, Float, Float) -> Unit)? = null,
 ): Modifier {
     val scope = rememberCoroutineScope()
+    val swipeUpNow by rememberUpdatedState(onSwipeUp)
+    val swipeDownNow by rememberUpdatedState(onSwipeDown)
+    val dragYNow by rememberUpdatedState(onDragY)
+    val dragYEndNow by rememberUpdatedState(onDragYEnd)
     val gesture = Modifier.pointerInput(state) {
         val slop = viewConfiguration.touchSlop
         val swipeUpPx = 140.dp.toPx()
@@ -280,8 +317,9 @@ private fun Modifier.glassStretchDrag(
                     totalX = change.position.x - start.x
                     totalY = change.position.y - start.y
                     val dt = (change.uptimeMillis - lastTime).coerceAtLeast(1)
-                    velX = (change.position.x - lastPos.x) / dt * 1000f
-                    velY = (change.position.y - lastPos.y) / dt * 1000f
+                    // Velocidade suavizada: decisao ao soltar sem ruido.
+                    velX = velX * 0.65f + (change.position.x - lastPos.x) / dt * 1000f * 0.35f
+                    velY = velY * 0.65f + (change.position.y - lastPos.y) / dt * 1000f * 0.35f
                     lastPos = change.position
                     lastTime = change.uptimeMillis
                     if (!dragging &&
@@ -295,15 +333,21 @@ private fun Modifier.glassStretchDrag(
                         val oy = (totalY * f * 0.9f).coerceIn(-56f, 48f)
                         scope.launch { state.offsetX.snapTo(ox) }
                         scope.launch { state.offsetY.snapTo(oy) }
+                        dragYNow?.invoke(totalX, totalY, velY)
                     }
                     if (!change.pressed) break
                 }
                 if (dragging) {
-                    if (totalY < -swipeUpPx && kotlin.math.abs(totalY) > kotlin.math.abs(totalX)) {
-                        onSwipeUp()
-                    }
-                    if (totalY > swipeUpPx && kotlin.math.abs(totalY) > kotlin.math.abs(totalX)) {
-                        onSwipeDown()
+                    val end = dragYEndNow
+                    if (end != null) {
+                        end(totalX, totalY, velY)
+                    } else {
+                        if (totalY < -swipeUpPx && kotlin.math.abs(totalY) > kotlin.math.abs(totalX)) {
+                            swipeUpNow()
+                        }
+                        if (totalY > swipeUpPx && kotlin.math.abs(totalY) > kotlin.math.abs(totalX)) {
+                            swipeDownNow()
+                        }
                     }
                     val springBack = spring<Float>(dampingRatio = if (AuroraPerf.elastic >= 2) 0.78f else 0.86f, stiffness = 340f)
                     scope.launch {
@@ -329,6 +373,61 @@ private fun Modifier.glassStretchDrag(
             when { ox > 2f -> 0.08f; ox < -2f -> 0.92f; else -> 0.5f },
             when { oy > 2f -> 0.08f; oy < -2f -> 0.92f; else -> 0.5f },
         )
+    }
+}
+
+/**
+ * Fechar a gaveta seguindo o dedo (0.8.0): na superficie de apps,
+ * arrastar pra baixo QUANDO A LISTA ESTA NO TOPO acompanha o morph
+ * 1:1 e ao soltar decide por posicao/velocidade. Fora do topo (ou
+ * arrastando pra cima/lado) nao consome nada: a rolagem da lista e o
+ * toque nos itens seguem intactos.
+ */
+@Composable
+private fun Modifier.drawerCloseDrag(
+    atTop: () -> Boolean,
+    onProgress: (Float) -> Unit,
+    onRelease: (Float, Float) -> Unit,
+): Modifier {
+    val atTopNow by rememberUpdatedState(atTop)
+    val progressNow by rememberUpdatedState(onProgress)
+    val releaseNow by rememberUpdatedState(onRelease)
+    return pointerInput(Unit) {
+        val slop = viewConfiguration.touchSlop
+        awaitPointerEventScope {
+            while (true) {
+                val down = awaitPointerEvent(PointerEventPass.Initial).changes
+                    .firstOrNull { it.pressed && !it.previousPressed } ?: continue
+                val id = down.id
+                val start = down.position
+                val startedAtTop = atTopNow()
+                var lastPos = start
+                var lastTime = down.uptimeMillis
+                var velY = 0f
+                var active = false
+                var totalY = 0f
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == id } ?: break
+                    val totalX = change.position.x - start.x
+                    totalY = change.position.y - start.y
+                    val dt = (change.uptimeMillis - lastTime).coerceAtLeast(1)
+                    velY = velY * 0.65f +
+                        (change.position.y - lastPos.y) / dt * 1000f * 0.35f
+                    lastPos = change.position
+                    lastTime = change.uptimeMillis
+                    if (!active && startedAtTop && totalY > slop &&
+                        totalY > kotlin.math.abs(totalX) * 1.3f
+                    ) active = true
+                    if (active) {
+                        change.consume()
+                        progressNow(totalY)
+                    }
+                    if (!change.pressed) break
+                }
+                if (active) releaseNow(totalY, velY)
+            }
+        }
     }
 }
 
@@ -473,7 +572,13 @@ private fun drawableToBitmap(d: Drawable?): Bitmap? {
  * o wallpaper, retorna null e o card usa o fallback claro quase opaco.
  * Nada de blur por quadro: a imagem ja nasce pronta.
  */
-private class GlassBackdrop(val image: ImageBitmap, val scale: Float)
+private class GlassBackdrop(
+    val light: ImageBitmap,
+    val dark: ImageBitmap,
+    val scale: Float,
+) {
+    val image: ImageBitmap get() = if (AuroraPerf.darkSheet) dark else light
+}
 
 private fun glassPhotoFile(context: Context): File =
     File(context.filesDir, "glass_photo.jpg")
@@ -542,10 +647,10 @@ private fun loadGlassBackdrop(context: Context, screenW: Int, screenH: Int): Gla
         }
         val srcW = src.width
         val srcH = src.height
-        // Recorte central na proporcao da tela, em 1/4 da resolucao:
-        // o proprio downscale ja e metade do desfoque.
-        val targetW = (screenW / 4).coerceAtLeast(90)
-        val targetH = (screenH / 4).coerceAtLeast(160)
+        // Recorte central na proporcao da tela, em 1/3 da resolucao:
+        // base do desfoque forte (raio ~20dp: detalhe some, cor fica).
+        val targetW = (screenW / 3).coerceAtLeast(120)
+        val targetH = (screenH / 3).coerceAtLeast(213)
         val targetAspect = targetW.toFloat() / targetH
         val srcAspect = srcW.toFloat() / srcH
         val cropW: Int
@@ -558,23 +663,47 @@ private fun loadGlassBackdrop(context: Context, screenW: Int, screenH: Int): Gla
         val crop = Bitmap.createBitmap(
             src, (srcW - cropW) / 2, (srcH - cropH) / 2, cropW, cropH,
         )
-        // Saturacao: vidro sobre foto ganha vida sem gritar.
+        // Saturacao 1,40 (calibracao 0.8.0): cor viva sob o veu,
+        // sem o cinza "mushy" do desfoque dessaturado.
         val saturated = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.45f) })
+            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.40f) })
         }
         Canvas(saturated).drawBitmap(
             crop, Rect(0, 0, cropW, cropH), Rect(0, 0, targetW, targetH), paint,
         )
         // Desfoque forte por downscale/upscale, em cache, nada por quadro.
         var blurred = saturated
-        repeat(3) {
+        repeat(2) {
             val small = Bitmap.createScaledBitmap(
-                blurred, (targetW / 7).coerceAtLeast(10), (targetH / 7).coerceAtLeast(16), true,
+                blurred, (targetW / 6).coerceAtLeast(16), (targetH / 6).coerceAtLeast(28), true,
             )
             blurred = Bitmap.createScaledBitmap(small, targetW, targetH, true)
         }
-        GlassBackdrop(blurred.asImageBitmap(), targetW.toFloat() / screenW)
+        // Normalizacao (0.8.0), uma vez em cache via LUT por canal:
+        // claro = brilho x1,16 + levantamento de sombras (gamma ~0,72),
+        // pra o veu branco 0,22 nao apagar a cor; escuro = brilho x0,94.
+        val lightLut = IntArray(256) { v ->
+            (255.0 * Math.pow(v / 255.0, 0.72) * 1.16).toInt().coerceIn(0, 255)
+        }
+        val darkLut = IntArray(256) { v -> (v * 0.94f).toInt().coerceIn(0, 255) }
+        fun remap(src: Bitmap, lut: IntArray): Bitmap {
+            val px = IntArray(src.width * src.height)
+            src.getPixels(px, 0, src.width, 0, 0, src.width, src.height)
+            for (i in px.indices) {
+                val c = px[i]
+                px[i] = (c and 0xFF000000.toInt()) or
+                    (lut[(c shr 16) and 0xFF] shl 16) or
+                    (lut[(c shr 8) and 0xFF] shl 8) or
+                    lut[c and 0xFF]
+            }
+            return Bitmap.createBitmap(px, src.width, src.height, Bitmap.Config.ARGB_8888)
+        }
+        GlassBackdrop(
+            remap(blurred, lightLut).asImageBitmap(),
+            remap(blurred, darkLut).asImageBitmap(),
+            targetW.toFloat() / screenW,
+        )
     } catch (_: Exception) { null }
 }
 
@@ -582,11 +711,12 @@ private fun loadGlassBackdrop(context: Context, screenW: Int, screenH: Int): Gla
 private fun Modifier.glassBackdrop(
     backdrop: GlassBackdrop?,
     offsetInScreen: () -> Offset,
+    forceDark: Boolean = false,
 ): Modifier {
     if (backdrop == null) return this
     return drawBehind {
         val off = offsetInScreen()
-        val img = backdrop.image
+        val img = if (forceDark) backdrop.dark else backdrop.image
         val srcX = (off.x * backdrop.scale).toInt().coerceIn(0, img.width - 1)
         val srcY = (off.y * backdrop.scale).toInt().coerceIn(0, img.height - 1)
         val srcW = (size.width * backdrop.scale).toInt().coerceIn(1, img.width - srcX)
@@ -598,6 +728,62 @@ private fun Modifier.glassBackdrop(
             dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1),
             filterQuality = FilterQuality.High,
         )
+    }
+}
+
+/**
+ * Refracao na borda (0.8.0): anel de ~9dp junto a borda redesenha o
+ * backdrop com zoom 1,10 (deslocamento optico simples, em cache --
+ * nada de shader por quadro), clipado entre a forma externa e a
+ * interna. Le a posicao do card na tela como o backdrop principal.
+ */
+private fun Modifier.glassRefraction(
+    backdrop: GlassBackdrop?,
+    offsetInScreen: () -> Offset,
+    cornerDp: Float = 28f,
+): Modifier {
+    if (backdrop == null) return this
+    return drawBehind {
+        val ringPx = 9.dp.toPx()
+        if (size.width <= ringPx * 2 || size.height <= ringPx * 2) return@drawBehind
+        val off = offsetInScreen()
+        val img = backdrop.image
+        val srcCx = (off.x + size.width / 2f) * backdrop.scale
+        val srcCy = (off.y + size.height / 2f) * backdrop.scale
+        val srcW = (size.width * backdrop.scale / 1.10f).coerceAtLeast(1f)
+        val srcH = (size.height * backdrop.scale / 1.10f).coerceAtLeast(1f)
+        val srcX = (srcCx - srcW / 2f).toInt().coerceIn(0, (img.width - srcW.toInt()).coerceAtLeast(0))
+        val srcY = (srcCy - srcH / 2f).toInt().coerceIn(0, (img.height - srcH.toInt()).coerceAtLeast(0))
+        val outer = Path().apply {
+            addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    0f, 0f, size.width, size.height,
+                    CornerRadius(cornerDp.dp.toPx()),
+                )
+            )
+        }
+        val inner = Path().apply {
+            addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    ringPx, ringPx, size.width - ringPx, size.height - ringPx,
+                    CornerRadius((cornerDp - 9f).coerceAtLeast(4f).dp.toPx()),
+                )
+            )
+        }
+        val ring = Path().apply { op(outer, inner, PathOperation.Difference) }
+        clipPath(ring) {
+            drawImage(
+                image = img,
+                srcOffset = IntOffset(srcX, srcY),
+                srcSize = IntSize(
+                    srcW.toInt().coerceIn(1, img.width - srcX),
+                    srcH.toInt().coerceIn(1, img.height - srcY),
+                ),
+                dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1),
+                alpha = 0.50f,
+                filterQuality = FilterQuality.High,
+            )
+        }
     }
 }
 
@@ -700,6 +886,132 @@ private fun nextEvent(context: Context): NextEvent? {
     } catch (_: Exception) { null }
 }
 
+/**
+ * Busca universal (0.8.0): alem de apps, contatos e compromissos reais
+ * do aparelho e acoes do sistema (timer/alarme/ligar) quando o padrao
+ * casa. Permissoes so sao pedidas ao buscar (convite na secao); sem
+ * permissao, nada e lido e nenhum dado falso aparece.
+ */
+private data class ContactHit(val contactId: Long, val name: String, val number: String)
+private data class EventHit(val eventId: Long, val title: String, val begin: Long)
+private data class UniversalAction(
+    val label: String, val sub: String, val kind: String,
+    val a: Int = 0, val b: Int = 0, val text: String = "",
+)
+
+private fun hasContactsPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+        PackageManager.PERMISSION_GRANTED
+
+private fun hasCalendarPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
+        PackageManager.PERMISSION_GRANTED
+
+private fun searchContacts(context: Context, query: String): List<ContactHit> {
+    if (!hasContactsPermission(context)) return emptyList()
+    val q = normalize(query.trim())
+    if (q.isBlank()) return emptyList()
+    return try {
+        val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+        context.contentResolver.query(
+            uri,
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ),
+            null, null,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC",
+        )?.use { c ->
+            val out = mutableListOf<ContactHit>()
+            val seen = mutableSetOf<Long>()
+            var scanned = 0
+            // Filtro local normalizado: "joao" acha o nome com acento.
+            while (c.moveToNext() && out.size < 5 && scanned < 3000) {
+                scanned++
+                val name = c.getString(1) ?: continue
+                if (!normalize(name).contains(q)) continue
+                val id = c.getLong(0)
+                if (!seen.add(id)) continue
+                out.add(ContactHit(id, name, c.getString(2) ?: ""))
+            }
+            out
+        } ?: emptyList()
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun searchEvents(context: Context, query: String): List<EventHit> {
+    if (!hasCalendarPermission(context)) return emptyList()
+    val q = normalize(query.trim())
+    if (q.isBlank()) return emptyList()
+    return try {
+        val now = System.currentTimeMillis()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
+            .appendPath(now.toString())
+            .appendPath((now + 7L * 24 * 3600 * 1000).toString())
+            .build()
+        context.contentResolver.query(
+            uri,
+            arrayOf(
+                CalendarContract.Instances.EVENT_ID,
+                CalendarContract.Instances.TITLE,
+                CalendarContract.Instances.BEGIN,
+            ),
+            null, null, CalendarContract.Instances.BEGIN + " ASC",
+        )?.use { c ->
+            val out = mutableListOf<EventHit>()
+            while (c.moveToNext() && out.size < 5) {
+                val title = c.getString(1) ?: continue
+                if (normalize(title).contains(q)) {
+                    out.add(EventHit(c.getLong(0), title, c.getLong(2)))
+                }
+            }
+            out
+        } ?: emptyList()
+    } catch (_: Exception) { emptyList() }
+}
+
+/** Acoes so quando o padrao casa: "timer 10", "alarme 7:30", "ligar ana". */
+private fun parseUniversalActions(query: String): List<UniversalAction> {
+    val q = normalize(query.trim())
+    val out = mutableListOf<UniversalAction>()
+    Regex("^(?:timer|temporizador|cronometro)\\s+(\\d{1,3})(?:\\s*(min|minutos?|s|seg|segundos?))?$")
+        .find(q)?.let { m ->
+            val n = m.groupValues[1].toIntOrNull() ?: return@let
+            val unit = m.groupValues[2]
+            val seconds = if (unit.startsWith("s")) n else n * 60
+            if (seconds in 1..86400) out.add(
+                UniversalAction(
+                    label = if (unit.startsWith("s")) "Timer de $n s" else "Timer de $n min",
+                    sub = "abrir no relógio do sistema",
+                    kind = "timer", a = seconds,
+                )
+            )
+        }
+    Regex("^alarme\\s+(\\d{1,2})(?:[:h](\\d{2})?)?$").find(q)?.let { m ->
+        val hour = m.groupValues[1].toIntOrNull() ?: return@let
+        val minute = m.groupValues[2].toIntOrNull() ?: 0
+        if (hour in 0..23 && minute in 0..59) out.add(
+            UniversalAction(
+                label = "Alarme às %02d:%02d".format(hour, minute),
+                sub = "abrir no relógio do sistema",
+                kind = "alarm", a = hour, b = minute,
+            )
+        )
+    }
+    Regex("^ligar\\s+(.+)$").find(q)?.let { m ->
+        val name = query.trim().substringAfter(' ').trim()
+        if (name.isNotBlank()) out.add(
+            UniversalAction(
+                label = "Ligar para $name",
+                sub = "abrir no discador",
+                kind = "call", text = m.groupValues[1].trim(),
+            )
+        )
+    }
+    return out
+}
+
 /** Clima via Open-Meteo (gratuito, sem chave). So com localizacao concedida. */
 private suspend fun fetchWeather(context: Context): String? = withContext(Dispatchers.IO) {
     try {
@@ -743,15 +1055,12 @@ private fun AuroraHome() {
     var appsMounted by remember { mutableStateOf(false) }
     var autoFocusSearch by remember { mutableStateOf(false) }
     val morph = remember { Animatable(0f) }
-    LaunchedEffect(appsMode) {
-        if (appsMode) {
-            appsMounted = true
-            morph.animateTo(1f, spring(dampingRatio = 0.90f, stiffness = 300f))
-        } else if (appsMounted) {
-            morph.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 300f))
-            appsMounted = false
-        }
-    }
+    // Gaveta 1:1 (0.8.0): o morph e dirigido pelo dedo durante o
+    // arrasto e por uma unica mola ao soltar/abrir/fechar
+    // (animateDrawer) -- sem efeito concorrente disputando o Animatable.
+    var drawerJob by remember { mutableStateOf<Job?>(null) }
+    var drawerSnapJob by remember { mutableStateOf<Job?>(null) }
+    val tick = rememberHapticTick()
     // Centro de notificacoes: deslizar pra baixo morfa a mesma tela.
     var notifMode by remember { mutableStateOf(false) }
     var notifMounted by remember { mutableStateOf(false) }
@@ -776,25 +1085,36 @@ private fun AuroraHome() {
     }
     // Configuracoes (0.6.0), persistidas e aplicadas ao vivo
     val store0 = remember { FavoritesStore(context) }
-    var glassVeil by remember { mutableStateOf(store0.float("glass_veil", 0.15f).coerceIn(0f, 0.45f)) }
+    var glassVeil by remember { mutableStateOf(store0.float("glass_veil", 0.22f).coerceIn(0f, 0.45f)) }
     var showHoje by remember { mutableStateOf(store0.bool("show_hoje", true)) }
     var weatherOn by remember { mutableStateOf(store0.bool("weather_on", true)) }
     var eventOn by remember { mutableStateOf(store0.bool("event_on", true)) }
-    var alphabetOn by remember { mutableStateOf(store0.bool("alphabet_on", true)) }
+    var alphabetHome by remember { mutableStateOf(store0.bool("alphabet_home", store0.bool("alphabet_on", true))) }
+    var alphabetApps by remember { mutableStateOf(store0.bool("alphabet_apps", true)) }
+    var layoutFull by remember { mutableStateOf(store0.bool("layout_full", false)) }
+    var appFont by remember { mutableStateOf(store0.float("app_font", 18f).coerceIn(14f, 22f)) }
+    var glassShine by remember { mutableStateOf(store0.bool("glass_shine", true)) }
     var searchKeyboard by remember { mutableStateOf(store0.bool("search_keyboard", true)) }
     var notifCenterOn by remember { mutableStateOf(store0.bool("notif_center_on", true)) }
     var elastic by remember { mutableStateOf(store0.int("elastic", 1).coerceIn(0, 2)) }
     var reduceMotion by remember { mutableStateOf(store0.bool("reduce_motion", false)) }
     var hapticsOn by remember { mutableStateOf(store0.bool("haptics_on", true)) }
-    LaunchedEffect(glassVeil, elastic, reduceMotion, hapticsOn) {
+    LaunchedEffect(glassVeil, elastic, reduceMotion, hapticsOn, appFont, glassShine) {
         AuroraPerf.glassVeil = glassVeil
         AuroraPerf.elastic = elastic
         AuroraPerf.reduceMotion = reduceMotion
         AuroraPerf.haptics = hapticsOn
+        AuroraPerf.appFont = appFont
+        AuroraPerf.glassShine = glassShine
     }
     var selectedLetter by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    // Busca universal (0.8.0): resultados reais, recarregados com
+    // debounce a cada tecla; acoes derivam do padrao digitado.
+    var contactHits by remember { mutableStateOf<List<ContactHit>>(emptyList()) }
+    var eventHits by remember { mutableStateOf<List<EventHit>>(emptyList()) }
+    val universalActions = remember(query) { parseUniversalActions(query) }
     val keyboard = LocalSoftwareKeyboardController.current
     val folders = remember { mutableStateListOf<Folder>() }
     var popup by remember { mutableStateOf<PopupState?>(null) }
@@ -832,31 +1152,122 @@ private fun AuroraHome() {
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permTick++ }
+    // Contatos/calendario da busca: permissao pedida so ao buscar,
+    // pelo convite discreto na secao correspondente.
+    val searchPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { permTick++ }
+    LaunchedEffect(query, permTick) {
+        if (query.isBlank()) {
+            contactHits = emptyList(); eventHits = emptyList()
+        } else {
+            delay(250)
+            val contactQuery =
+                if (normalize(query.trim()).startsWith("ligar ")) {
+                    query.trim().substringAfter(' ')
+                } else query
+            val (c, e) = withContext(Dispatchers.IO) {
+                searchContacts(context, contactQuery) to searchEvents(context, query)
+            }
+            contactHits = c; eventHits = e
+        }
+    }
 
     // Superficies EXCLUSIVAS (0.4.1): home XOR apps XOR notificacoes.
     // Abrir uma fecha a outra -- nada de relogio duplicado nem card
     // vazando atras da superficie ativa.
+    fun animateDrawer(open: Boolean) {
+        drawerJob?.cancel()
+        drawerSnapJob?.cancel()
+        if (open) appsMounted = true
+        drawerJob = scope.launch {
+            morph.animateTo(
+                if (open) 1f else 0f,
+                spring(dampingRatio = 0.90f, stiffness = 300f),
+            )
+            if (!open && !appsMode) {
+                appsMounted = false
+                query = ""
+                selectedLetter = null
+            }
+        }
+    }
     fun openApps(letter: String?, focusSearch: Boolean) {
         if (letter != null) { selectedLetter = letter; query = "" }
         autoFocusSearch = focusSearch && searchKeyboard
         notifMode = false
         openFolderId = null
+        if (!appsMode) tick()
         appsMode = true
+        animateDrawer(true)
     }
     fun openNotif() {
         if (!notifCenterOn) return
         keyboard?.hide()
         appsMode = false
+        animateDrawer(false)
         openFolderId = null
-        query = ""
-        selectedLetter = null
+        if (!notifMode) tick()
         notifMode = true
     }
-    fun closeApps() {
+    fun closeApps(withTick: Boolean = true) {
         keyboard?.hide()
+        if (withTick && (appsMode || morph.value > 0.02f)) tick()
         appsMode = false
-        query = ""
-        selectedLetter = null
+        animateDrawer(false)
+    }
+    // Cliques da busca universal: fecha a gaveta e abre no sistema.
+    fun openContact(hit: ContactHit) {
+        tick(); closeApps(withTick = false)
+        try {
+            val intent = if (hit.number.isNotBlank()) {
+                Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + hit.number))
+            } else {
+                Intent(
+                    Intent.ACTION_VIEW,
+                    ContentUris.withAppendedId(
+                        ContactsContract.Contacts.CONTENT_URI, hit.contactId,
+                    ),
+                )
+            }
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) { }
+    }
+    fun openEvent(hit: EventHit) {
+        tick(); closeApps(withTick = false)
+        try {
+            context.startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    ContentUris.withAppendedId(
+                        CalendarContract.Events.CONTENT_URI, hit.eventId,
+                    ),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) { }
+    }
+    fun runUniversalAction(action: UniversalAction) {
+        tick(); closeApps(withTick = false)
+        try {
+            val intent = when (action.kind) {
+                "timer" -> Intent(AlarmClock.ACTION_SET_TIMER)
+                    .putExtra(AlarmClock.EXTRA_LENGTH, action.a)
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                "alarm" -> Intent(AlarmClock.ACTION_SET_ALARM)
+                    .putExtra(AlarmClock.EXTRA_HOUR, action.a)
+                    .putExtra(AlarmClock.EXTRA_MINUTES, action.b)
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                else -> {
+                    val hit = contactHits.firstOrNull {
+                        normalize(it.name).contains(action.text)
+                    }
+                    if (hit != null && hit.number.isNotBlank()) {
+                        Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + hit.number))
+                    } else Intent(Intent.ACTION_DIAL)
+                }
+            }
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) { }
     }
     fun persistAll() {
         val store = FavoritesStore(context)
@@ -903,10 +1314,14 @@ private fun AuroraHome() {
         if (openFolderId == folder.id) openFolderId = null
         persistAll()
     }
+    // Folha escura so na home/apps/notificacoes; configuracoes, popup e
+    // pasta mantem vidro claro com texto escuro.
+    AuroraPerf.darkSheet = layoutFull && !showSettings && popup == null &&
+        openFolderId == null && folderMenu == null && renameFolder == null
     BackHandler(enabled = popup != null) { popup = null }
-    BackHandler(enabled = openFolderId != null) { openFolderId = null }
+    BackHandler(enabled = openFolderId != null) { tick(); openFolderId = null }
     BackHandler(enabled = appsMode) { closeApps() }
-    BackHandler(enabled = notifMode) { notifMode = false }
+    BackHandler(enabled = notifMode) { tick(); notifMode = false }
     BackHandler(enabled = showSettings) { showSettings = false }
 
     LaunchedEffect(Unit) {
@@ -979,8 +1394,11 @@ private fun AuroraHome() {
         // esquerda ~7%, Hoje ~28% da altura, vao ~2%, Favoritos ~48%.
         // No modo apps a coluna estica: Hoje encolhe virando busca e a
         // lista ocupa o restante, na MESMA coluna de vidro.
-        val sideGap = screenW * 0.07f
-        val cardWidth = screenW * 0.78f
+        val railVisible = if (appsMode) alphabetApps else alphabetHome
+        val sideGap = if (layoutFull) 18.dp else screenW * 0.07f
+        val cardWidth = if (layoutFull) {
+            screenW - 36.dp - if (railVisible) 40.dp else 0.dp
+        } else screenW * 0.78f
         // Mao esquerda: coluna encosta a direita, alfabeto a esquerda.
         val cardXpx = if (leftHanded) {
             screenWpx - with(density) { (sideGap + cardWidth).toPx() }
@@ -991,16 +1409,81 @@ private fun AuroraHome() {
         val gapPx = with(density) { (screenH * 0.02f).toPx() }
         // Altura manual (0.4.2): a coluna Hoje+Favoritos segue o
         // ajuste do usuario ao vivo, mantendo a proporcao 28:48.
-        val topHeight by animateDpAsState(
-            if (appsMode) screenH * 0.13f
-            else if (!showHoje) 0.dp
-            else screenH * ((cardHeightPct - 0.02f) * 28f / 76f),
-            spring(dampingRatio = 0.90f, stiffness = 300f), label = "topCard",
-        )
-        val columnHeight by animateDpAsState(
-            if (appsMode) screenH * 0.88f else screenH * cardHeightPct,
-            spring(dampingRatio = 0.90f, stiffness = 300f), label = "column",
-        )
+        // Alturas derivadas do morph (0.8.0): arrastar move a gaveta
+        // 1:1 com o dedo; a mola do morph anima abrir/fechar.
+        val mv = morph.value.coerceIn(0f, 1f)
+        val homeTop = when {
+            !showHoje -> 0.dp
+            layoutFull -> screenH * 0.27f
+            else -> screenH * ((cardHeightPct - 0.02f) * 28f / 76f)
+        }
+        val topHeight = homeTop + (screenH * 0.13f - homeTop) * mv
+        val homeColumn = if (layoutFull) screenH * 0.93f else screenH * cardHeightPct
+        val columnHeight = homeColumn + (screenH * 0.88f - homeColumn) * mv
+        // Percurso do dedo pra gaveta inteira e decisoes ao soltar.
+        val drawerRangePx = screenHpx * 0.42f
+        val homeDragY: (Float, Float, Float) -> Unit = { _, totalY, _ ->
+            if (totalY < 0f || morph.value > 0f) {
+                appsMounted = true
+                drawerJob?.cancel()
+                val prog = (-totalY / drawerRangePx).coerceIn(0f, 1f)
+                drawerSnapJob?.cancel()
+                drawerSnapJob = scope.launch { morph.snapTo(prog) }
+            }
+        }
+        val homeDragYEnd: (Float, Float, Float) -> Unit = { totalX, totalY, velY ->
+            val prog = (-totalY / drawerRangePx).coerceIn(0f, 1f)
+            when {
+                prog >= 0.32f || velY < -1000f -> openApps(null, true)
+                totalY > with(density) { 140.dp.toPx() } &&
+                    kotlin.math.abs(totalY) > kotlin.math.abs(totalX) -> openNotif()
+                morph.value > 0.01f || prog > 0.01f -> closeApps()
+            }
+        }
+        val closeDragProgress: (Float) -> Unit = { totalY ->
+            drawerJob?.cancel()
+            val prog = (1f - totalY / drawerRangePx).coerceIn(0f, 1f)
+            drawerSnapJob?.cancel()
+            drawerSnapJob = scope.launch { morph.snapTo(prog) }
+        }
+        val closeDragRelease: (Float, Float) -> Unit = { totalY, velY ->
+            if (totalY / drawerRangePx >= 0.32f || velY > 1000f) closeApps()
+            else { tick(); animateDrawer(true) }
+        }
+        // Modo tela inteira (0.7.0): folha unica de vidro escuro cobrindo
+        // a tela toda -- foco no uso, sem cards separados.
+        if (layoutFull) {
+            Box(
+                Modifier.fillMaxSize()
+                    .glassBackdrop(backdrop, { Offset.Zero }, forceDark = true)
+                    .background(
+                        // Veu escuro preto-azulado 0,26 sobre o backdrop
+                        // normalizado x0,94 (calibracao 0.8.0).
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF0B1020).copy(alpha = 0.29f),
+                                Color(0xFF0B1020).copy(alpha = 0.26f),
+                                Color(0xFF0B1020).copy(alpha = 0.30f),
+                            )
+                        )
+                    )
+                    .drawBehind {
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = 0.20f),
+                                0.18f to Color.Transparent,
+                            )
+                        )
+                        drawRect(
+                            Brush.verticalGradient(
+                                0.82f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.16f),
+                            )
+                        )
+                    }
+                    .glassShineSweep()
+            )
+        }
         // Veu suave atras dos cards no modo apps (legibilidade), lido na
         // fase de desenho: nao recompoe a arvore durante a animacao.
         Box(
@@ -1034,10 +1517,21 @@ private fun AuroraHome() {
                 modifier = Modifier.width(cardWidth).height(topHeight)
                     .glassEntrance(0)
                     .then(
-                        if (appsMode) Modifier
-                        else Modifier.glassStretchDrag(hojeStretch, onSwipeUp = { openApps(null, true) }, onSwipeDown = { openNotif() })
+                        if (appsMode) Modifier.drawerCloseDrag(
+                            atTop = {
+                                listState.firstVisibleItemIndex == 0 &&
+                                    listState.firstVisibleItemScrollOffset == 0
+                            },
+                            onProgress = closeDragProgress,
+                            onRelease = closeDragRelease,
+                        )
+                        else Modifier.glassStretchDrag(
+                            hojeStretch,
+                            onDragY = homeDragY, onDragYEnd = homeDragYEnd,
+                        )
                     ),
                 fillContent = true,
+                plain = layoutFull,
                 stretch = hojeStretch,
                 backdrop = backdrop,
                 backdropOffset = { Offset(cardXpx, topYpx) },
@@ -1095,22 +1589,39 @@ private fun AuroraHome() {
                                 onSearch = {
                                     apps.firstOrNull {
                                         query.isBlank() || it.norm.contains(normalize(query))
-                                    }?.let { app -> closeApps(); launchApp(context, app) }
+                                    }?.let { app ->
+                                        tick(); closeApps(withTick = false)
+                                        launchApp(context, app)
+                                    }
                                 },
                             )
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(screenH * 0.02f))
+            if (layoutFull) {
+                Box(Modifier.width(cardWidth).padding(horizontal = 20.dp).height(1.dp)
+                    .background(Color.White.copy(alpha = 0.16f)))
+            } else Spacer(Modifier.height(screenH * 0.02f))
             CardSurface(
                 modifier = Modifier.width(cardWidth).weight(1f)
                     .glassEntrance(90)
                     .then(
-                        if (appsMode) Modifier
-                        else Modifier.glassStretchDrag(favStretch, onSwipeUp = { openApps(null, true) }, onSwipeDown = { openNotif() })
+                        if (appsMode) Modifier.drawerCloseDrag(
+                            atTop = {
+                                listState.firstVisibleItemIndex == 0 &&
+                                    listState.firstVisibleItemScrollOffset == 0
+                            },
+                            onProgress = closeDragProgress,
+                            onRelease = closeDragRelease,
+                        )
+                        else Modifier.glassStretchDrag(
+                            favStretch,
+                            onDragY = homeDragY, onDragYEnd = homeDragYEnd,
+                        )
                     ),
                 fillContent = true,
+                plain = layoutFull,
                 stretch = favStretch,
                 backdrop = backdrop,
                 backdropOffset = {
@@ -1129,8 +1640,9 @@ private fun AuroraHome() {
                         FavoritosContent(
                             items = favoriteItems,
                             enabled = !appsMode && openFolderId == null,
-                            onOpenApp = { launchApp(context, it) },
+                            onOpenApp = { tick(); launchApp(context, it) },
                             onOpenFolder = { f ->
+                                tick()
                                 appsMode = false
                                 notifMode = false
                                 openFolderId = f.id
@@ -1159,12 +1671,33 @@ private fun AuroraHome() {
                                 selectedLetter = selectedLetter,
                                 listState = listState,
                                 enabled = appsMode,
-                                onOpen = { app -> closeApps(); launchApp(context, app) },
+                                contacts = contactHits,
+                                events = eventHits,
+                                actions = universalActions,
+                                contactsGranted = hasContactsPermission(context),
+                                calendarGranted = hasCalendarPermission(context),
+                                onRequestContacts = {
+                                    searchPermLauncher.launch(
+                                        Manifest.permission.READ_CONTACTS
+                                    )
+                                },
+                                onRequestCalendar = {
+                                    searchPermLauncher.launch(
+                                        Manifest.permission.READ_CALENDAR
+                                    )
+                                },
+                                onContact = { openContact(it) },
+                                onEvent = { openEvent(it) },
+                                onAction = { runUniversalAction(it) },
+                                onOpen = { app ->
+                                    tick(); closeApps(withTick = false)
+                                    launchApp(context, app)
+                                },
                                 onLongPress = { app, anchor -> popup = PopupState(app, anchor) },
                             )
                         }
                     }
-                    if (!appsMode && !notifMode) {
+                    if (!appsMode && !notifMode && !layoutFull) {
                         // Arrastar a borda inferior ajusta a altura dos
                         // cards direto na home (0.4.2), persistido.
                         Box(
@@ -1207,7 +1740,7 @@ private fun AuroraHome() {
         // Alfabeto ancorado EMBAIXO, na zona do polegar (nunca no topo),
         // pilula de vidro com A-Z inteiro. Persistente nos dois estados:
         // tocar/arrastar morfa a mesma tela pra lista da letra.
-        if (alphabetOn) AlphabetRail(
+        if (railVisible) AlphabetRail(
             enabled = !notifMode && openFolderId == null && !showSettings,
             modifier = Modifier
                 .graphicsLayer {
@@ -1239,7 +1772,7 @@ private fun AuroraHome() {
                 now = now,
                 morph = { notifMorph.value },
                 backdrop = backdrop,
-                onClose = { notifMode = false },
+                onClose = { tick(); notifMode = false },
             )
         }
 
@@ -1255,8 +1788,9 @@ private fun AuroraHome() {
                     },
                     morph = { folderMorph.value },
                     backdrop = backdrop,
-                    onClose = { openFolderId = null },
+                    onClose = { tick(); openFolderId = null },
                     onOpenApp = { app ->
+                        tick()
                         openFolderId = null
                         launchApp(context, app)
                     },
@@ -1264,6 +1798,32 @@ private fun AuroraHome() {
                         popup = PopupState(app, anchor, fromFolderId = folder.id)
                     },
                 )
+            }
+        }
+
+        // Acesso rapido ao tamanho da fonte (0.7.0): A- / A+ no canto
+        // oposto ao alfabeto, sem precisar abrir as configuracoes.
+        if (!notifMode && openFolderId == null && !showSettings) {
+            Row(
+                Modifier
+                    .align(if (leftHanded) Alignment.BottomEnd else Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("A−" to -1f, "A+" to 1f).forEach { (label, delta) ->
+                    Box(
+                        Modifier.size(40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.White.copy(alpha = if (layoutFull) 0.14f else 0.22f))
+                            .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+                            .clickable {
+                                appFont = (appFont + delta).coerceIn(14f, 22f)
+                                store0.saveFloat("app_font", appFont)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(label, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                }
             }
         }
 
@@ -1316,8 +1876,16 @@ private fun AuroraHome() {
                 },
                 onRemoveFavorite = { key -> favorites.remove(key); persistAll() },
                 onClearFavorites = { favorites.clear(); persistAll() },
-                alphabetOn = alphabetOn,
-                onAlphabet = { alphabetOn = it; store0.saveBool("alphabet_on", it) },
+                layoutFull = layoutFull,
+                onLayoutFull = { layoutFull = it; store0.saveBool("layout_full", it) },
+                appFont = appFont,
+                onAppFont = { appFont = it; store0.saveFloat("app_font", it) },
+                glassShine = glassShine,
+                onGlassShine = { glassShine = it; store0.saveBool("glass_shine", it) },
+                alphabetHome = alphabetHome,
+                onAlphabetHome = { alphabetHome = it; store0.saveBool("alphabet_home", it) },
+                alphabetApps = alphabetApps,
+                onAlphabetApps = { alphabetApps = it; store0.saveBool("alphabet_apps", it) },
                 searchKeyboard = searchKeyboard,
                 onSearchKeyboard = { searchKeyboard = it; store0.saveBool("search_keyboard", it) },
                 notifAccess = hasNotificationAccess(context),
@@ -1488,7 +2056,7 @@ private fun SearchContent(
                 value = query,
                 onValueChange = onQuery,
                 enabled = enabled,
-                placeholder = { Text("Buscar app", color = InkSoft) },
+                placeholder = { Text("Buscar", color = InkSoft) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
@@ -1517,10 +2085,64 @@ private fun SearchContent(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "Arraste no alfabeto ou busque · voltar retorna",
+            "Apps, contatos, compromissos · arraste pra baixo pra fechar",
             color = InkSoft, fontSize = 11.sp,
             modifier = Modifier.padding(start = 40.dp),
         )
+    }
+}
+
+/** Secao compacta de vidro da busca universal (0.8.0). */
+@Composable
+private fun UniversalSection(title: String, content: @Composable () -> Unit) {
+  Column(Modifier.fillMaxWidth()) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                if (AuroraPerf.darkSheet) Color(0xFF0B1020).copy(alpha = 0.26f)
+                else Color.White.copy(alpha = 0.22f)
+            )
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.65f),
+                        Color.White.copy(alpha = 0.25f),
+                    )
+                ),
+                RoundedCornerShape(18.dp),
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Text(title, color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        content()
+    }
+    Spacer(Modifier.height(10.dp))
+  }
+}
+
+@Composable
+private fun UniversalRow(label: String, sub: String, enabled: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled) { onClick() }
+            .padding(vertical = 6.dp)
+    ) {
+        Text(
+            label, color = Ink, fontSize = 16.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (sub.isNotBlank()) {
+            Text(
+                sub, color = InkSoft, fontSize = 12.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -1532,6 +2154,16 @@ private fun AppsListContent(
     selectedLetter: String?,
     listState: androidx.compose.foundation.lazy.LazyListState,
     enabled: Boolean,
+    contacts: List<ContactHit> = emptyList(),
+    events: List<EventHit> = emptyList(),
+    actions: List<UniversalAction> = emptyList(),
+    contactsGranted: Boolean = false,
+    calendarGranted: Boolean = false,
+    onRequestContacts: () -> Unit = {},
+    onRequestCalendar: () -> Unit = {},
+    onContact: (ContactHit) -> Unit = {},
+    onEvent: (EventHit) -> Unit = {},
+    onAction: (UniversalAction) -> Unit = {},
     onOpen: (AppEntry) -> Unit,
     onLongPress: (AppEntry, Offset) -> Unit,
 ) {
@@ -1562,9 +2194,73 @@ private fun AppsListContent(
         if (idx != null && query.isBlank()) listState.scrollToItem(idx)
     }
     Column(Modifier.fillMaxSize()) {
-        Text("Apps", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            if (query.isBlank()) "Apps" else "Resultados",
+            color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+        )
         Spacer(Modifier.height(4.dp))
         LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // Busca universal (0.8.0): acoes, contatos e compromissos
+            // reais acima dos apps, so com busca digitada.
+            if (query.isNotBlank()) {
+                if (actions.isNotEmpty()) {
+                    item(key = "u-acoes", contentType = "universal") {
+                        UniversalSection("Ações") {
+                            actions.forEach { action ->
+                                UniversalRow(action.label, action.sub, enabled) {
+                                    onAction(action)
+                                }
+                            }
+                        }
+                    }
+                }
+                item(key = "u-contatos", contentType = "universal") {
+                    UniversalSection("Contatos") {
+                        when {
+                            !contactsGranted -> UniversalRow(
+                                "Buscar nos contatos",
+                                "toque pra permitir o acesso",
+                                enabled,
+                            ) { onRequestContacts() }
+                            contacts.isEmpty() -> Text(
+                                "Nenhum contato encontrado.",
+                                color = InkSoft, fontSize = 13.sp,
+                                modifier = Modifier.padding(vertical = 6.dp),
+                            )
+                            else -> contacts.forEach { hit ->
+                                UniversalRow(hit.name, hit.number, enabled) {
+                                    onContact(hit)
+                                }
+                            }
+                        }
+                    }
+                }
+                item(key = "u-compromissos", contentType = "universal") {
+                    UniversalSection("Compromissos · 7 dias") {
+                        when {
+                            !calendarGranted -> UniversalRow(
+                                "Buscar nos compromissos",
+                                "toque pra permitir o acesso",
+                                enabled,
+                            ) { onRequestCalendar() }
+                            events.isEmpty() -> Text(
+                                "Nenhum compromisso encontrado.",
+                                color = InkSoft, fontSize = 13.sp,
+                                modifier = Modifier.padding(vertical = 6.dp),
+                            )
+                            else -> events.forEach { hit ->
+                                UniversalRow(
+                                    hit.title,
+                                    SimpleDateFormat(
+                                        "EEE, d MMM · HH:mm", Locale("pt", "BR"),
+                                    ).format(Date(hit.begin)),
+                                    enabled,
+                                ) { onEvent(hit) }
+                            }
+                        }
+                    }
+                }
+            }
             grouped.forEach { (letter, list) ->
                 item(key = "h-$letter", contentType = "header") {
                     Text(
@@ -1583,6 +2279,44 @@ private fun AppsListContent(
     }
 }
 
+/**
+ * Brilho vivo do vidro (0.7.0): varredura especular suave e lenta -- uma
+ * faixa de luz atravessa o card a cada poucos segundos, como reflexo em
+ * vidro de verdade. Lido na fase de desenho; desligado em bateria
+ * fraca/reduzir movimento ou pelo toggle nas configuracoes.
+ */
+@Composable
+private fun Modifier.glassShineSweep(): Modifier {
+    if (!AuroraPerf.glassShine || AuroraPerf.motionOff) return this
+    val p = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            p.snapTo(0f)
+            p.animateTo(1f, tween(durationMillis = 1600, easing = LinearEasing))
+            delay(4200)
+        }
+    }
+    return drawBehind {
+        val t = p.value
+        if (t <= 0f || t >= 1f) return@drawBehind
+        val bandW = size.width * 0.55f
+        val x = -bandW + (size.width + bandW * 2f) * t
+        val fade = kotlin.math.sin(t * Math.PI).toFloat()
+        drawRect(
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = 0.025f * fade),
+                    Color.White.copy(alpha = 0.04f * fade),
+                    Color.Transparent,
+                ),
+                start = Offset(x, size.height),
+                end = Offset(x + bandW, 0f),
+            )
+        )
+    }
+}
+
 @Composable
 private fun CardSurface(
     modifier: Modifier = Modifier,
@@ -1591,82 +2325,112 @@ private fun CardSurface(
     backdrop: GlassBackdrop? = null,
     backdropOffset: () -> Offset = { Offset.Zero },
     veilBoost: Float = 0f,
+    plain: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(28.dp)
+    // Calibracao final 0.8.0: veu claro branco 0,22 (padrao do slider)
+    // sobre backdrop normalizado; veu escuro preto-azulado 0,26,
+    // modulado pelo mesmo slider em torno do padrao.
+    val dark = AuroraPerf.darkSheet
     val veil = (AuroraPerf.glassVeil + veilBoost).coerceIn(0f, 0.85f)
+    val darkVeil = (0.26f + (AuroraPerf.glassVeil - 0.22f) + veilBoost * 0.5f)
+        .coerceIn(0.08f, 0.60f)
     Box(
         modifier
-            .shadow(18.dp, shape, clip = false)
-            .clip(shape)
-            // Vidro de verdade: wallpaper desfocado clipado e alinhado a
-            // tela dentro do card; por cima, veu branco leve pra leitura.
-            // Sem wallpaper acessivel, fallback claro quase opaco.
-            .glassBackdrop(backdrop, backdropOffset)
-            .background(
-                // Esquece o fosco (0.4.1): veu branco minimo sobre a
-                // foto desfocada; sem foto, gradiente aurora
-                // translucido sobre o papel de parede real -- nunca
-                // branco fosco opaco.
-                if (backdrop != null) Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = veil + 0.06f),
-                        Color(0xFFFBF7F0).copy(alpha = veil),
-                        Color(0xFFF1EADD).copy(alpha = veil + 0.04f),
-                    )
-                ) else Brush.linearGradient(
-                    listOf(
-                        Color(0xFFF6C6D8).copy(alpha = 0.22f + veil),
-                        Color(0xFFF7D9A0).copy(alpha = 0.18f + veil),
-                        Color(0xFFB9CDEB).copy(alpha = 0.16f + veil),
-                    )
+            .then(
+                if (plain) Modifier else Modifier.shadow(
+                    16.dp, shape, clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.18f),
+                    spotColor = Color.Black.copy(alpha = 0.22f),
                 )
             )
-            // Borda luminosa fina com franja de cor (refracao na borda):
-            // branca em cima, rosa/dourado suaves descendo.
-            .border(
+            // Hairline escuro externo 0,7dp alfa 0,16: separa o vidro
+            // de fundos claros sem moldura pesada.
+            .then(
+                if (plain) Modifier else Modifier.drawBehind {
+                    val hair = 0.7.dp.toPx()
+                    drawRoundRect(
+                        color = Color.Black.copy(alpha = 0.16f),
+                        topLeft = Offset(-hair, -hair),
+                        size = Size(size.width + hair * 2, size.height + hair * 2),
+                        cornerRadius = CornerRadius(28.dp.toPx() + hair),
+                        style = Stroke(width = hair),
+                    )
+                }
+            )
+            .clip(shape)
+            // Vidro de verdade: wallpaper desfocado clipado e alinhado a
+            // tela dentro do card; por cima, o veu calibrado.
+            .then(if (plain) Modifier else Modifier.glassBackdrop(backdrop, backdropOffset))
+            .then(if (plain) Modifier else Modifier.background(
+                when {
+                    dark && backdrop != null -> Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF0B1020).copy(alpha = darkVeil + 0.03f),
+                            Color(0xFF0B1020).copy(alpha = darkVeil),
+                            Color(0xFF0B1020).copy(alpha = darkVeil + 0.04f),
+                        )
+                    )
+                    dark -> Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF141826).copy(alpha = 0.62f),
+                            Color(0xFF10131F).copy(alpha = 0.66f),
+                        )
+                    )
+                    backdrop != null -> Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = veil + 0.02f),
+                            Color.White.copy(alpha = veil),
+                            Color(0xFFFBF7F0).copy(alpha = veil + 0.01f),
+                        )
+                    )
+                    else -> Brush.linearGradient(
+                        listOf(
+                            Color(0xFFF3D9E2).copy(alpha = 0.14f + veil),
+                            Color(0xFFF7E3BC).copy(alpha = 0.12f + veil),
+                            Color(0xFFC9D8F0).copy(alpha = 0.11f + veil),
+                        )
+                    )
+                }
+            ))
+            // Refracao: anel de ~9dp com backdrop em zoom 1,10.
+            .then(if (plain) Modifier else Modifier.glassRefraction(backdrop, backdropOffset))
+            // Borda branca 1,4dp, alfa 0,85 no topo -> 0,28 na base,
+            // sem franja colorida.
+            .then(if (plain) Modifier else Modifier.border(
                 1.4.dp,
                 Brush.verticalGradient(
                     listOf(
-                        Color.White.copy(alpha = 0.95f),
-                        Color(0xFFF2B8C6).copy(alpha = 0.65f),
-                        Accent.copy(alpha = 0.55f),
+                        Color.White.copy(alpha = 0.85f),
+                        Color.White.copy(alpha = 0.50f),
+                        Color.White.copy(alpha = 0.28f),
                     )
                 ),
                 shape,
-            )
+            ))
+            .glassShineSweep()
     ) {
-        // Fio interno de luz, como a espessura do vidro.
-        Box(
-            Modifier
-                .matchParentSize()
-                .padding(1.5.dp)
-                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(26.dp))
-        )
-        if (!AuroraPerf.reduced) {
-            // Brilho especular que acompanha o esticar do vidro, lido na
-            // fase de DESENHO (drawBehind): arrastar nao recompoe o card.
+        if (!plain && !AuroraPerf.reduced) {
+            // Especular branco 0,20 no topo decaindo nos ~18%
+            // superiores + sombra interna inferior (0,07 claro /
+            // 0,16 escuro), lidos na fase de desenho.
             Box(
                 Modifier
                     .matchParentSize()
                     .drawBehind {
-                        val ox = stretch?.offsetX?.value ?: 0f
-                        val oy = stretch?.offsetY?.value ?: 0f
-                        val mag = (kotlin.math.abs(ox) + kotlin.math.abs(oy)) / 160f
                         drawRect(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = (0.22f + 0.16f * mag).coerceAtMost(0.38f)),
-                                    Color.Transparent,
-                                ),
-                                center = Offset(size.width * 0.28f + ox * 0.8f, 40f + oy * 0.8f),
-                                radius = size.width * 1.15f,
+                            Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = 0.20f),
+                                0.18f to Color.Transparent,
                             )
                         )
                         drawRect(
                             Brush.verticalGradient(
-                                0f to Color.White.copy(alpha = 0.26f),
-                                0.42f to Color.Transparent,
+                                0.82f to Color.Transparent,
+                                1f to Color.Black.copy(
+                                    alpha = if (dark) 0.16f else 0.07f
+                                ),
                             )
                         )
                     }
@@ -1842,7 +2606,7 @@ private fun FolderRow(
                 .size(38.dp)
                 .clip(RoundedCornerShape(11.dp))
                 .background(Color.White.copy(alpha = 0.22f))
-                .border(1.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(11.dp))
+                .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(11.dp))
                 .padding(5.dp),
         ) {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
@@ -1867,7 +2631,7 @@ private fun FolderRow(
             }
         }
         Spacer(Modifier.width(14.dp))
-        Text(folder.name, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(folder.name, color = Ink, fontSize = AuroraPerf.appFont.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.width(8.dp))
         Text("${apps.size}", color = InkSoft, fontSize = 12.sp)
     }
@@ -1905,13 +2669,13 @@ private fun AppRow(
             Image(
                 app.icon,
                 contentDescription = null,
-                Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)),
+                Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)),
             )
         } else {
             Box(Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)).background(Ink.copy(alpha = 0.18f)))
         }
         Spacer(Modifier.width(14.dp))
-        Text(app.label, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(app.label, color = Ink, fontSize = AuroraPerf.appFont.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1952,9 +2716,19 @@ private fun AlphabetRail(
             .clip(RoundedCornerShape(16.dp))
             .glassBackdrop(backdrop, backdropOffset)
             .background(
-                Color.White.copy(alpha = if (backdrop != null) 0.16f else 0.30f)
+                if (AuroraPerf.darkSheet) Color(0xFF0B1020).copy(alpha = 0.26f)
+                else Color.White.copy(alpha = if (backdrop != null) 0.22f else 0.34f)
             )
-            .border(1.dp, Color.White.copy(alpha = 0.80f), RoundedCornerShape(16.dp))
+            .border(
+                1.25.dp,
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.85f),
+                        Color.White.copy(alpha = 0.28f),
+                    )
+                ),
+                RoundedCornerShape(16.dp),
+            )
             .padding(vertical = 6.dp)
             // Gesto unico do trilho inteiro (tocar ou arrastar): sem clique
             // por letra disputando o gesto nem recompondo a lista.
@@ -2050,12 +2824,12 @@ private fun AppListRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (app.icon != null) {
-            Image(app.icon, contentDescription = null, Modifier.size(26.dp))
+            Image(app.icon, contentDescription = null, Modifier.size(28.dp))
         } else {
             Box(Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)).background(Accent.copy(alpha = 0.35f)))
         }
         Spacer(Modifier.width(14.dp))
-        Text(app.label, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(app.label, color = Ink, fontSize = AuroraPerf.appFont.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (isFavorite) {
             Spacer(Modifier.width(8.dp))
             Text("★", color = Accent, fontSize = 12.sp)
@@ -2193,6 +2967,7 @@ private fun NotificationCenter(
 @Composable
 private fun NotificationCard(item: NotifItem, backdrop: GlassBackdrop?, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val tick = rememberHapticTick()
     val offsetX = remember(item.key) { Animatable(0f) }
     val timeText = remember(item.postTime) {
         SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date(item.postTime))
@@ -2206,6 +2981,7 @@ private fun NotificationCard(item: NotifItem, backdrop: GlassBackdrop?, onClose:
                     onDragEnd = {
                         scope.launch {
                             if (kotlin.math.abs(offsetX.value) > 180f) {
+                                tick()
                                 offsetX.animateTo(
                                     if (offsetX.value > 0) 900f else -900f,
                                     spring(dampingRatio = 0.90f, stiffness = 300f),
@@ -2416,7 +3192,8 @@ private fun AppPopup(
         shortcuts = withContext(Dispatchers.IO) { loadShortcuts(context, app.pkg) }
     }
     val p = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { p.animateTo(1f, glassSpring()) }
+    val tick = rememberHapticTick()
+    LaunchedEffect(Unit) { tick(); p.animateTo(1f, glassSpring()) }
     val popupWpx = with(density) { 300.dp.toPx() }
     val xPx = (state.anchor.x - popupWpx / 2)
         .coerceIn(with(density) { 16.dp.toPx() }, screenWpx - popupWpx - with(density) { 16.dp.toPx() })
@@ -2444,7 +3221,7 @@ private fun AppPopup(
             },
         backdrop = backdrop,
         backdropOffset = { Offset(xPx, yPx) },
-        veilBoost = 0.45f,
+        veilBoost = 0.18f,
     ) {
         Column {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2545,7 +3322,11 @@ private fun SettingsSurface(
     onMoveFavorite: (String, Int) -> Unit,
     onRemoveFavorite: (String) -> Unit,
     onClearFavorites: () -> Unit,
-    alphabetOn: Boolean, onAlphabet: (Boolean) -> Unit,
+    layoutFull: Boolean, onLayoutFull: (Boolean) -> Unit,
+    appFont: Float, onAppFont: (Float) -> Unit,
+    glassShine: Boolean, onGlassShine: (Boolean) -> Unit,
+    alphabetHome: Boolean, onAlphabetHome: (Boolean) -> Unit,
+    alphabetApps: Boolean, onAlphabetApps: (Boolean) -> Unit,
     searchKeyboard: Boolean, onSearchKeyboard: (Boolean) -> Unit,
     notifAccess: Boolean,
     notifCenterOn: Boolean, onNotifCenter: (Boolean) -> Unit,
@@ -2611,16 +3392,25 @@ private fun SettingsSurface(
             Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            if (visible("Aparência", "vidro foto altura mão esquerda direita transparência")) {
+            if (visible("Aparência", "vidro foto altura mão esquerda direita transparência layout tela inteira fonte tamanho brilho")) {
                 item(key = "aparencia") {
                     SettingsCard("Aparência", backdrop) {
+                        SettingsSegmented(
+                            "Layout",
+                            listOf("Cards", "Tela inteira"),
+                            if (layoutFull) 1 else 0,
+                        ) { onLayoutFull(it == 1) }
+                        SettingsSlider(
+                            "Fonte dos apps · ${appFont.toInt()}sp",
+                            appFont, 14f..22f, onAppFont,
+                        )
                         SettingsSlider("Intensidade do vidro", glassVeil, 0f..0.45f, onGlassVeil)
                         SettingsAction(
                             if (hasPhoto) "Trocar foto do vidro" else "Escolher foto do vidro",
                             onPickPhoto,
                         )
                         if (hasPhoto) SettingsAction("Remover foto do vidro", onRemovePhoto)
-                        SettingsSlider("Altura dos cards", cardHeightPct, 0.60f..0.92f, onCardHeight)
+                        if (!layoutFull) SettingsSlider("Altura dos cards", cardHeightPct, 0.60f..0.92f, onCardHeight)
                         SettingsSegmented(
                             "Mão do polegar",
                             listOf("Direita", "Esquerda"),
@@ -2669,7 +3459,8 @@ private fun SettingsSurface(
             if (visible("Alfabeto e busca", "alfabeto letras busca teclado")) {
                 item(key = "alfabeto") {
                     SettingsCard("Alfabeto e busca", backdrop) {
-                        SettingsToggle("Alfabeto lateral", alphabetOn, onAlphabet)
+                        SettingsToggle("Alfabeto na tela inicial", alphabetHome, onAlphabetHome)
+                        SettingsToggle("Alfabeto na lista de apps", alphabetApps, onAlphabetApps)
                         SettingsToggle("Busca abre com teclado", searchKeyboard, onSearchKeyboard)
                     }
                 }
@@ -2694,7 +3485,7 @@ private fun SettingsSurface(
                     }
                 }
             }
-            if (visible("Animações", "elástico movimento háptica vibração")) {
+            if (visible("Animações", "elástico movimento háptica vibração brilho vidro")) {
                 item(key = "animacoes") {
                     SettingsCard("Animações", backdrop) {
                         SettingsSegmented(
@@ -2702,6 +3493,7 @@ private fun SettingsSurface(
                             listOf("Desligado", "Sutil", "Normal"),
                             elastic,
                         ) { onElastic(it) }
+                        SettingsToggle("Brilho do vidro", glassShine, onGlassShine)
                         SettingsToggle("Reduzir movimento", reduceMotion, onReduceMotion)
                         SettingsToggle("Háptica", hapticsOn, onHaptics)
                     }
@@ -2713,7 +3505,7 @@ private fun SettingsSurface(
                         Text("Aurora V", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(4.dp))
                         Text("O amanhecer, através do vidro.", color = InkSoft, fontSize = 14.sp)
-                        Text("Versão 0.6.0", color = InkSoft, fontSize = 13.sp)
+                        Text("Versão 0.8.0", color = InkSoft, fontSize = 13.sp)
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "Launcher feito do zero, leve e privado: " +
@@ -2734,7 +3526,7 @@ private fun SettingsCard(
     backdrop: GlassBackdrop?,
     content: @Composable () -> Unit,
 ) {
-    CardSurface(Modifier.fillMaxWidth(), backdrop = backdrop, veilBoost = 0.18f) {
+    CardSurface(Modifier.fillMaxWidth(), backdrop = backdrop, veilBoost = 0.10f) {
         Column {
             Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(12.dp))
