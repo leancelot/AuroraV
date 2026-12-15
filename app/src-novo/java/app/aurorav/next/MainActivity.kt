@@ -84,6 +84,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Typography
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -162,21 +167,51 @@ private val Accent = Color(0xFFB7791F)
  * recompor a arvore a cada quadro. Em aparelho fraco/economia de bateria,
  * [reduced] troca as molas por movimento seco, sem overshoot nem brilho.
  */
-private object AuroraPerf { var reduced = false }
+private object AuroraPerf {
+    var reduced = false
+    // Configuracoes ao vivo (0.6.0)
+    var elastic = 1 // 0 desligado, 1 sutil, 2 normal
+    var reduceMotion = false
+    var haptics = true
+    var glassVeil = 0.15f // intensidade do veu do vidro
+    val motionOff: Boolean get() = reduced || reduceMotion || elastic == 0
+}
 
-private fun glassSpring(): AnimationSpec<Float> =
-    if (AuroraPerf.reduced) spring(dampingRatio = 1f, stiffness = 520f)
-    else spring(dampingRatio = 0.88f, stiffness = 380f)
+/** Sombra de texto sutil (0.6.0): legibilidade sobre foto clara sem fosco. */
+private fun auroraTypography(): Typography {
+    val shadow = Shadow(color = Color.White.copy(alpha = 0.55f), offset = Offset(0f, 1f), blurRadius = 3f)
+    val base = Typography()
+    fun st(t: TextStyle) = t.copy(shadow = shadow)
+    return Typography(
+        displayLarge = st(base.displayLarge), displayMedium = st(base.displayMedium),
+        displaySmall = st(base.displaySmall), headlineLarge = st(base.headlineLarge),
+        headlineMedium = st(base.headlineMedium), headlineSmall = st(base.headlineSmall),
+        titleLarge = st(base.titleLarge), titleMedium = st(base.titleMedium),
+        titleSmall = st(base.titleSmall), bodyLarge = st(base.bodyLarge),
+        bodyMedium = st(base.bodyMedium), bodySmall = st(base.bodySmall),
+        labelLarge = st(base.labelLarge), labelMedium = st(base.labelMedium),
+        labelSmall = st(base.labelSmall),
+    )
+}
 
-private fun pressSpring(): AnimationSpec<Float> =
-    if (AuroraPerf.reduced) spring(dampingRatio = 1f, stiffness = 900f)
-    else spring(dampingRatio = 0.90f, stiffness = 650f)
+private fun glassSpring(): AnimationSpec<Float> = when {
+    AuroraPerf.motionOff -> spring(dampingRatio = 1f, stiffness = 900f)
+    AuroraPerf.elastic >= 2 -> spring(dampingRatio = 0.78f, stiffness = 340f)
+    else -> spring(dampingRatio = 0.88f, stiffness = 380f)
+}
+
+private fun pressSpring(): AnimationSpec<Float> = when {
+    AuroraPerf.motionOff -> spring(dampingRatio = 1f, stiffness = 1200f)
+    AuroraPerf.elastic >= 2 -> spring(dampingRatio = 0.82f, stiffness = 600f)
+    else -> spring(dampingRatio = 0.90f, stiffness = 650f)
+}
 
 /** Comprime ao pressionar e volta esticando um pouco, como vidro flexivel. */
 @Composable
 private fun Modifier.glassSquash(pressed: Boolean, squashY: Float = 0.975f): Modifier {
-    val sx = animateFloatAsState(if (pressed) 0.99f else 1f, pressSpring(), label = "glassSx")
-    val sy = animateFloatAsState(if (pressed) squashY else 1f, pressSpring(), label = "glassSy")
+    val amt = if (AuroraPerf.motionOff) 0f else if (AuroraPerf.elastic >= 2) 1.6f else 1f
+    val sx = animateFloatAsState(if (pressed) 1f - 0.01f * amt else 1f, pressSpring(), label = "glassSx")
+    val sy = animateFloatAsState(if (pressed) 1f - (1f - squashY) * amt else 1f, pressSpring(), label = "glassSy")
     return graphicsLayer { scaleX = sx.value; scaleY = sy.value }
 }
 
@@ -192,7 +227,7 @@ private fun Modifier.glassEntrance(delayMs: Int = 0): Modifier {
         val v = p.value
         alpha = v.coerceIn(0f, 1f)
         scaleX = 0.99f + 0.01f * v
-        scaleY = 0.93f + 0.07f * v
+        scaleY = if (AuroraPerf.motionOff) 1f else (1f - (if (AuroraPerf.elastic >= 2) 0.11f else 0.07f) * (1f - v))
         translationY = (1f - v) * 14f
         transformOrigin = TransformOrigin(0.5f, 0f)
     }
@@ -222,7 +257,7 @@ private fun Modifier.glassStretchDrag(
     onSwipeDown: () -> Unit = {},
 ): Modifier {
     val scope = rememberCoroutineScope()
-    val gesture = if (AuroraPerf.reduced) Modifier else Modifier.pointerInput(state) {
+    val gesture = Modifier.pointerInput(state) {
         val slop = viewConfiguration.touchSlop
         val swipeUpPx = 140.dp.toPx()
         awaitPointerEventScope {
@@ -255,8 +290,9 @@ private fun Modifier.glassStretchDrag(
                     if (dragging) {
                         // Consome pra nao disparar clique do filho ao soltar.
                         change.consume()
-                        val ox = (totalX * 0.16f).coerceIn(-42f, 42f)
-                        val oy = (totalY * 0.14f).coerceIn(-48f, 42f)
+                        val f = when { AuroraPerf.motionOff -> 0f; AuroraPerf.elastic >= 2 -> 0.24f; else -> 0.16f }
+                        val ox = (totalX * f).coerceIn(-56f, 56f)
+                        val oy = (totalY * f * 0.9f).coerceIn(-56f, 48f)
                         scope.launch { state.offsetX.snapTo(ox) }
                         scope.launch { state.offsetY.snapTo(oy) }
                     }
@@ -269,7 +305,7 @@ private fun Modifier.glassStretchDrag(
                     if (totalY > swipeUpPx && kotlin.math.abs(totalY) > kotlin.math.abs(totalX)) {
                         onSwipeDown()
                     }
-                    val springBack = spring<Float>(dampingRatio = 0.86f, stiffness = 340f)
+                    val springBack = spring<Float>(dampingRatio = if (AuroraPerf.elastic >= 2) 0.78f else 0.86f, stiffness = 340f)
                     scope.launch {
                         state.offsetX.animateTo(0f, springBack, initialVelocity = velX * 0.16f)
                     }
@@ -390,7 +426,7 @@ class MainActivity : ComponentActivity() {
         // Sem blur de janela inteira: o vidro e localizado em cada
         // card, a partir do papel de parede desfocado (GlassBackdrop).
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) { AuroraHome() }
+            MaterialTheme(colorScheme = lightColorScheme(), typography = auroraTypography()) { AuroraHome() }
         }
     }
 }
@@ -597,6 +633,13 @@ private class FavoritesStore(context: Context) {
     fun saveCardHeightPct(v: Float) {
         prefs.edit().putFloat("card_height_pct", v.coerceIn(0.60f, 0.92f)).apply()
     }
+    // Configuracoes categorizadas (0.6.0)
+    fun bool(key: String, def: Boolean) = prefs.getBoolean(key, def)
+    fun saveBool(key: String, v: Boolean) { prefs.edit().putBoolean(key, v).apply() }
+    fun float(key: String, def: Float) = prefs.getFloat(key, def)
+    fun saveFloat(key: String, v: Float) { prefs.edit().putFloat(key, v).apply() }
+    fun int(key: String, def: Int) = prefs.getInt(key, def)
+    fun saveInt(key: String, v: Int) { prefs.edit().putInt(key, v).apply() }
     // Pastas persistidas: uma por linha "id|nome|chave1,chave2".
     fun loadFolders(): List<Folder> =
         prefs.getString("folders", null)?.split("\n")?.filter { it.isNotBlank() }
@@ -725,6 +768,30 @@ private fun AuroraHome() {
     var leftHanded by remember { mutableStateOf(FavoritesStore(context).leftHanded()) }
     var cardHeightPct by remember { mutableStateOf(FavoritesStore(context).cardHeightPct()) }
     var showSettings by remember { mutableStateOf(false) }
+    var settingsMounted by remember { mutableStateOf(false) }
+    val settingsMorph = remember { Animatable(0f) }
+    LaunchedEffect(showSettings) {
+        if (showSettings) { settingsMounted = true; settingsMorph.animateTo(1f, glassSpring()) }
+        else if (settingsMounted) { settingsMorph.animateTo(0f, glassSpring()); settingsMounted = false }
+    }
+    // Configuracoes (0.6.0), persistidas e aplicadas ao vivo
+    val store0 = remember { FavoritesStore(context) }
+    var glassVeil by remember { mutableStateOf(store0.float("glass_veil", 0.15f).coerceIn(0f, 0.45f)) }
+    var showHoje by remember { mutableStateOf(store0.bool("show_hoje", true)) }
+    var weatherOn by remember { mutableStateOf(store0.bool("weather_on", true)) }
+    var eventOn by remember { mutableStateOf(store0.bool("event_on", true)) }
+    var alphabetOn by remember { mutableStateOf(store0.bool("alphabet_on", true)) }
+    var searchKeyboard by remember { mutableStateOf(store0.bool("search_keyboard", true)) }
+    var notifCenterOn by remember { mutableStateOf(store0.bool("notif_center_on", true)) }
+    var elastic by remember { mutableStateOf(store0.int("elastic", 1).coerceIn(0, 2)) }
+    var reduceMotion by remember { mutableStateOf(store0.bool("reduce_motion", false)) }
+    var hapticsOn by remember { mutableStateOf(store0.bool("haptics_on", true)) }
+    LaunchedEffect(glassVeil, elastic, reduceMotion, hapticsOn) {
+        AuroraPerf.glassVeil = glassVeil
+        AuroraPerf.elastic = elastic
+        AuroraPerf.reduceMotion = reduceMotion
+        AuroraPerf.haptics = hapticsOn
+    }
     var selectedLetter by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -771,12 +838,13 @@ private fun AuroraHome() {
     // vazando atras da superficie ativa.
     fun openApps(letter: String?, focusSearch: Boolean) {
         if (letter != null) { selectedLetter = letter; query = "" }
-        autoFocusSearch = focusSearch
+        autoFocusSearch = focusSearch && searchKeyboard
         notifMode = false
         openFolderId = null
         appsMode = true
     }
     fun openNotif() {
+        if (!notifCenterOn) return
         keyboard?.hide()
         appsMode = false
         openFolderId = null
@@ -839,6 +907,7 @@ private fun AuroraHome() {
     BackHandler(enabled = openFolderId != null) { openFolderId = null }
     BackHandler(enabled = appsMode) { closeApps() }
     BackHandler(enabled = notifMode) { notifMode = false }
+    BackHandler(enabled = showSettings) { showSettings = false }
 
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) { loadApps(context) }
@@ -924,6 +993,7 @@ private fun AuroraHome() {
         // ajuste do usuario ao vivo, mantendo a proporcao 28:48.
         val topHeight by animateDpAsState(
             if (appsMode) screenH * 0.13f
+            else if (!showHoje) 0.dp
             else screenH * ((cardHeightPct - 0.02f) * 28f / 76f),
             spring(dampingRatio = 0.90f, stiffness = 300f), label = "topCard",
         )
@@ -943,8 +1013,8 @@ private fun AuroraHome() {
                 .graphicsLayer {
                     // Sob o centro de notificacoes a home some por
                     // completo (alpha zero), sem fantasma atras.
-                    val v = maxOf(notifMorph.value, folderMorph.value)
-                    alpha = (1f - v * 1.7f).coerceIn(0f, 1f)
+                    val v = maxOf(notifMorph.value, folderMorph.value, settingsMorph.value)
+                    alpha = (1f - v * 2.6f).coerceIn(0f, 1f)
                     scaleY = 1f - 0.03f * v
                     translationY = -28f * v
                     transformOrigin = TransformOrigin(0.5f, 0f)
@@ -976,15 +1046,16 @@ private fun AuroraHome() {
                     Box(
                         Modifier.fillMaxSize().graphicsLayer {
                             val v = morph.value
-                            alpha = (1f - v * 1.7f).coerceIn(0f, 1f)
+                            alpha = (1f - v * 3.2f).coerceIn(0f, 1f)
                             scaleY = 1f - 0.04f * v
                             transformOrigin = TransformOrigin(0.5f, 0f)
                         }
                     ) {
                         HojeContent(
                             now = now,
-                            weather = weather,
-                            event = event,
+                            weather = if (weatherOn) weather else null,
+                            event = if (eventOn) event else null,
+                            showEvent = eventOn,
                             enabled = !appsMode,
                             onTapClock = {
                                 try {
@@ -1009,7 +1080,7 @@ private fun AuroraHome() {
                         Box(
                             Modifier.fillMaxSize().graphicsLayer {
                                 val v = morph.value
-                                alpha = ((v - 0.25f) * 1.8f).coerceIn(0f, 1f)
+                                alpha = ((v - 0.38f) * 2.6f).coerceIn(0f, 1f)
                                 scaleY = 0.94f + 0.06f * v
                                 transformOrigin = TransformOrigin(0.5f, 0.5f)
                             }
@@ -1050,7 +1121,7 @@ private fun AuroraHome() {
                     Box(
                         Modifier.fillMaxSize().graphicsLayer {
                             val v = morph.value
-                            alpha = (1f - v * 1.7f).coerceIn(0f, 1f)
+                            alpha = (1f - v * 3.2f).coerceIn(0f, 1f)
                             scaleY = 1f + 0.025f * v
                             transformOrigin = TransformOrigin(0.5f, 1f)
                         }
@@ -1074,7 +1145,7 @@ private fun AuroraHome() {
                         Box(
                             Modifier.fillMaxSize().graphicsLayer {
                                 val v = morph.value
-                                alpha = ((v - 0.20f) * 1.7f).coerceIn(0f, 1f)
+                                alpha = ((v - 0.38f) * 2.6f).coerceIn(0f, 1f)
                                 // A lista nasce esticando de baixo, como vidro.
                                 scaleY = 0.95f + 0.05f * v
                                 translationY = (1f - v) * 24f
@@ -1136,11 +1207,11 @@ private fun AuroraHome() {
         // Alfabeto ancorado EMBAIXO, na zona do polegar (nunca no topo),
         // pilula de vidro com A-Z inteiro. Persistente nos dois estados:
         // tocar/arrastar morfa a mesma tela pra lista da letra.
-        AlphabetRail(
-            enabled = !notifMode && openFolderId == null,
+        if (alphabetOn) AlphabetRail(
+            enabled = !notifMode && openFolderId == null && !showSettings,
             modifier = Modifier
                 .graphicsLayer {
-                    alpha = (1f - maxOf(notifMorph.value, folderMorph.value) * 1.7f).coerceIn(0f, 1f)
+                    alpha = (1f - maxOf(notifMorph.value, folderMorph.value, settingsMorph.value) * 2.6f).coerceIn(0f, 1f)
                 }
                 .align(if (leftHanded) Alignment.BottomStart else Alignment.BottomEnd)
                 .padding(
@@ -1196,6 +1267,80 @@ private fun AuroraHome() {
             }
         }
 
+        // Engrenagem discreta (0.6.0): abre as configuracoes.
+        if (!appsMode && !notifMode && openFolderId == null && !showSettings) {
+            Box(
+                Modifier
+                    .align(if (leftHanded) Alignment.TopEnd else Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(19.dp))
+                    .background(Color.White.copy(alpha = 0.22f))
+                    .border(1.dp, Color.White.copy(alpha = 0.70f), RoundedCornerShape(19.dp))
+                    .clickable { showSettings = true },
+                contentAlignment = Alignment.Center,
+            ) { Text("\u2699", color = Ink, fontSize = 17.sp) }
+        }
+
+        // Area de configuracao (0.6.0): superficie exclusiva de vidro,
+        // minimalista -- categorias como cards espacados, so o essencial.
+        if (settingsMounted) {
+            SettingsSurface(
+                morph = { settingsMorph.value },
+                backdrop = backdrop,
+                glassVeil = glassVeil,
+                onGlassVeil = { glassVeil = it; store0.saveFloat("glass_veil", it) },
+                onPickPhoto = { photoLauncher.launch("image/*") },
+                hasPhoto = glassPhotoFile(context).exists(),
+                onRemovePhoto = {
+                    glassPhotoFile(context).delete(); backdropTick++
+                },
+                cardHeightPct = cardHeightPct,
+                onCardHeight = { cardHeightPct = it; store0.saveCardHeightPct(it) },
+                leftHanded = leftHanded,
+                onLeftHanded = { leftHanded = it; store0.saveLeftHanded(it) },
+                showHoje = showHoje,
+                onShowHoje = { showHoje = it; store0.saveBool("show_hoje", it) },
+                weatherOn = weatherOn,
+                onWeather = { weatherOn = it; store0.saveBool("weather_on", it) },
+                eventOn = eventOn,
+                onEvent = { eventOn = it; store0.saveBool("event_on", it) },
+                favoriteItems = favoriteItems,
+                onMoveFavorite = { key, dir ->
+                    val i = favorites.indexOf(key)
+                    val j = i + dir
+                    if (i >= 0 && j in favorites.indices) {
+                        favorites[i] = favorites[j]; favorites[j] = key; persistAll()
+                    }
+                },
+                onRemoveFavorite = { key -> favorites.remove(key); persistAll() },
+                onClearFavorites = { favorites.clear(); persistAll() },
+                alphabetOn = alphabetOn,
+                onAlphabet = { alphabetOn = it; store0.saveBool("alphabet_on", it) },
+                searchKeyboard = searchKeyboard,
+                onSearchKeyboard = { searchKeyboard = it; store0.saveBool("search_keyboard", it) },
+                notifAccess = hasNotificationAccess(context),
+                notifCenterOn = notifCenterOn,
+                onNotifCenter = { notifCenterOn = it; store0.saveBool("notif_center_on", it) },
+                onOpenNotifAccess = {
+                    try {
+                        context.startActivity(
+                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    } catch (_: Exception) { }
+                },
+                elastic = elastic,
+                onElastic = { elastic = it; store0.saveInt("elastic", it) },
+                reduceMotion = reduceMotion,
+                onReduceMotion = { reduceMotion = it; store0.saveBool("reduce_motion", it) },
+                hapticsOn = hapticsOn,
+                onHaptics = { hapticsOn = it; store0.saveBool("haptics_on", it) },
+                onClose = { showSettings = false },
+            )
+        }
+
         // Popup de vidro nascendo do ponto tocado (0.5.0).
         popup?.let { state ->
             AppPopup(
@@ -1225,108 +1370,6 @@ private fun AuroraHome() {
                     if (fid != null) removeFromFolder(state.app, fid)
                 },
             )
-        }
-    }
-
-    if (showSettings) {
-        Dialog(
-            onDismissRequest = { showSettings = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            CardSurface(
-                Modifier.fillMaxWidth().padding(horizontal = 28.dp)
-            ) {
-                Column {
-                    Text("Aurora V", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(10.dp))
-                    Text("Mão do polegar", color = InkSoft, fontSize = 14.sp)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = {
-                            leftHanded = false
-                            FavoritesStore(context).saveLeftHanded(false)
-                        }) {
-                            Text(
-                                if (!leftHanded) "● Direita" else "○ Direita",
-                                color = if (!leftHanded) Accent else InkSoft,
-                            )
-                        }
-                        TextButton(onClick = {
-                            leftHanded = true
-                            FavoritesStore(context).saveLeftHanded(true)
-                        }) {
-                            Text(
-                                if (leftHanded) "● Esquerda" else "○ Esquerda",
-                                color = if (leftHanded) Accent else InkSoft,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Altura dos cards · ${(cardHeightPct * 100).toInt()}%",
-                        color = InkSoft, fontSize = 14.sp,
-                    )
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = {
-                            cardHeightPct = (cardHeightPct - 0.02f).coerceIn(0.60f, 0.92f)
-                            FavoritesStore(context).saveCardHeightPct(cardHeightPct)
-                        }) { Text("−", color = Ink, fontSize = 20.sp) }
-                        Slider(
-                            value = cardHeightPct,
-                            onValueChange = { cardHeightPct = it },
-                            onValueChangeFinished = {
-                                FavoritesStore(context).saveCardHeightPct(cardHeightPct)
-                            },
-                            valueRange = 0.60f..0.92f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = Accent,
-                                activeTrackColor = Accent,
-                                inactiveTrackColor = Ink.copy(alpha = 0.20f),
-                            ),
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = {
-                            cardHeightPct = (cardHeightPct + 0.02f).coerceIn(0.60f, 0.92f)
-                            FavoritesStore(context).saveCardHeightPct(cardHeightPct)
-                        }) { Text("+", color = Ink, fontSize = 20.sp) }
-                    }
-                    Text(
-                        "Ou arraste a bordinha embaixo do card Favoritos.",
-                        color = InkSoft, fontSize = 12.sp,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text("Vidro", color = InkSoft, fontSize = 14.sp)
-                    TextButton(onClick = {
-                        showSettings = false
-                        photoLauncher.launch("image/*")
-                    }) { Text("Escolher foto do vidro", color = Accent) }
-                    Text(
-                        "A foto vira o fundo desfocado dentro dos cards " +
-                            "(e o papel de parede). Sem ela, o vidro usa " +
-                            "o papel de parede atual quando o sistema deixa.",
-                        color = InkSoft, fontSize = 12.sp,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Deslize pra baixo na tela inicial pro centro de notificações.",
-                        color = InkSoft, fontSize = 13.sp,
-                    )
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = {
-                            showSettings = false
-                            try {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            } catch (_: Exception) { }
-                        }) { Text("Acesso a notificações", color = InkSoft) }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { showSettings = false }) {
-                            Text("Fechar", color = Accent)
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -1547,9 +1590,11 @@ private fun CardSurface(
     stretch: GlassStretchState? = null,
     backdrop: GlassBackdrop? = null,
     backdropOffset: () -> Offset = { Offset.Zero },
+    veilBoost: Float = 0f,
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(28.dp)
+    val veil = (AuroraPerf.glassVeil + veilBoost).coerceIn(0f, 0.85f)
     Box(
         modifier
             .shadow(18.dp, shape, clip = false)
@@ -1564,9 +1609,17 @@ private fun CardSurface(
                 // translucido sobre o papel de parede real -- nunca
                 // branco fosco opaco.
                 if (backdrop != null) Brush.verticalGradient(
-                    listOf(Color(0x33FFFFFF), Color(0x1FFBF7F0), Color(0x29F1EADD))
+                    listOf(
+                        Color.White.copy(alpha = veil + 0.06f),
+                        Color(0xFFFBF7F0).copy(alpha = veil),
+                        Color(0xFFF1EADD).copy(alpha = veil + 0.04f),
+                    )
                 ) else Brush.linearGradient(
-                    listOf(Color(0x52F6C6D8), Color(0x40F7D9A0), Color(0x3DB9CDEB))
+                    listOf(
+                        Color(0xFFF6C6D8).copy(alpha = 0.22f + veil),
+                        Color(0xFFF7D9A0).copy(alpha = 0.18f + veil),
+                        Color(0xFFB9CDEB).copy(alpha = 0.16f + veil),
+                    )
                 )
             )
             // Borda luminosa fina com franja de cor (refracao na borda):
@@ -1636,6 +1689,7 @@ private fun HojeContent(
     onTapClock: () -> Unit,
     onLongPressClock: () -> Unit = {},
     onTapDate: () -> Unit,
+    showEvent: Boolean = true,
 ) {
     val ptBr = Locale("pt", "BR")
     val time = SimpleDateFormat("HH:mm", ptBr).format(now)
@@ -1687,6 +1741,7 @@ private fun HojeContent(
                     .clickable(enabled = enabled, interactionSource = dateInteraction, indication = null) { onTapDate() },
             )
             Spacer(Modifier.weight(1f))
+            if (showEvent) {
             // Divisoria fina e proximo compromisso a esquerda na base,
             // mantendo a altura/proporcao mesmo sem dado (sem dado falso).
             Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.copy(alpha = 0.14f)))
@@ -1705,6 +1760,7 @@ private fun HojeContent(
                     color = InkSoft, fontSize = 13.sp, maxLines = 1,
                 )
                 Text("pra ver compromissos e clima", color = InkSoft, fontSize = 12.sp)
+            }
             }
         }
 }
@@ -1877,14 +1933,14 @@ private fun AlphabetRail(
     fun pick(idx: Int) {
         if (idx != activeIndex) {
             activeIndex = idx
-            if (!AuroraPerf.reduced) {
+            if (!AuroraPerf.motionOff) {
                 scope.launch {
                     activePos.animateTo(
                         idx.toFloat(),
                         spring(dampingRatio = 0.85f, stiffness = 650f),
                     )
                 }
-                try { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) { }
+                if (AuroraPerf.haptics) try { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) { }
             } else {
                 scope.launch { activePos.snapTo(idx.toFloat()) }
             }
@@ -2246,7 +2302,7 @@ private fun FolderOverlay(
             .padding(horizontal = 24.dp, vertical = 20.dp)
             .graphicsLayer {
                 val v = morph()
-                alpha = ((v - 0.25f) * 1.8f).coerceIn(0f, 1f)
+                alpha = ((v - 0.38f) * 2.6f).coerceIn(0f, 1f)
                 scaleX = 0.97f + 0.03f * v
                 scaleY = 0.94f + 0.06f * v
                 transformOrigin = TransformOrigin(0.5f, 0.72f)
@@ -2369,7 +2425,7 @@ private fun AppPopup(
     Box(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = (p.value * 0.42f).coerceIn(0f, 0.42f) }
+            .graphicsLayer { alpha = (p.value * 0.58f).coerceIn(0f, 0.58f) }
             .background(Color(0xFF10131F))
             .clickable { onDismiss() }
     )
@@ -2388,6 +2444,7 @@ private fun AppPopup(
             },
         backdrop = backdrop,
         backdropOffset = { Offset(xPx, yPx) },
+        veilBoost = 0.45f,
     ) {
         Column {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2466,4 +2523,320 @@ private fun AppPopup(
             }) { Text("Desinstalar", color = InkSoft, fontSize = 15.sp) }
         }
     }
+}
+
+/**
+ * Area de configuracao (0.6.0) -- minimalista de proposito: categorias
+ * como cards de vidro espacados, muito respiro, so o essencial em cada
+ * uma. Nada de lista densa de interruptores. Busca filtra as categorias.
+ */
+@Composable
+private fun SettingsSurface(
+    morph: () -> Float,
+    backdrop: GlassBackdrop?,
+    glassVeil: Float, onGlassVeil: (Float) -> Unit,
+    onPickPhoto: () -> Unit, hasPhoto: Boolean, onRemovePhoto: () -> Unit,
+    cardHeightPct: Float, onCardHeight: (Float) -> Unit,
+    leftHanded: Boolean, onLeftHanded: (Boolean) -> Unit,
+    showHoje: Boolean, onShowHoje: (Boolean) -> Unit,
+    weatherOn: Boolean, onWeather: (Boolean) -> Unit,
+    eventOn: Boolean, onEvent: (Boolean) -> Unit,
+    favoriteItems: List<FavItem>,
+    onMoveFavorite: (String, Int) -> Unit,
+    onRemoveFavorite: (String) -> Unit,
+    onClearFavorites: () -> Unit,
+    alphabetOn: Boolean, onAlphabet: (Boolean) -> Unit,
+    searchKeyboard: Boolean, onSearchKeyboard: (Boolean) -> Unit,
+    notifAccess: Boolean,
+    notifCenterOn: Boolean, onNotifCenter: (Boolean) -> Unit,
+    onOpenNotifAccess: () -> Unit,
+    elastic: Int, onElastic: (Int) -> Unit,
+    reduceMotion: Boolean, onReduceMotion: (Boolean) -> Unit,
+    hapticsOn: Boolean, onHaptics: (Boolean) -> Unit,
+    onClose: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val q = normalize(query.trim())
+    fun visible(name: String, keywords: String) =
+        q.isBlank() || normalize(name).contains(q) || normalize(keywords).contains(q)
+
+    Box(
+        Modifier.fillMaxSize()
+            .graphicsLayer { alpha = (morph() * 0.45f).coerceIn(0f, 0.45f) }
+            .background(Color(0xFF10131F))
+    )
+    Column(
+        Modifier.fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 20.dp)
+            .graphicsLayer {
+                val v = morph()
+                alpha = ((v - 0.25f) * 2.4f).coerceIn(0f, 1f)
+                scaleY = 0.97f + 0.03f * v
+                translationY = (1f - v) * 30f
+                transformOrigin = TransformOrigin(0.5f, 1f)
+            }
+    ) {
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "‹", color = Color.White, fontSize = 30.sp,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                    .clickable { onClose() }.padding(horizontal = 8.dp),
+            )
+            Text(
+                "Configurações", color = Color.White, fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(
+            value = query, onValueChange = { query = it },
+            placeholder = { Text("Buscar nas configurações", color = InkSoft) },
+            singleLine = true, shape = RoundedCornerShape(20.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Color.White.copy(alpha = 0.8f),
+                unfocusedBorderColor = Color.White.copy(alpha = 0.4f),
+                focusedTextColor = Ink, unfocusedTextColor = Ink,
+                focusedContainerColor = Color.White.copy(alpha = 0.55f),
+                unfocusedContainerColor = Color.White.copy(alpha = 0.38f),
+                cursorColor = Accent,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(18.dp))
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            if (visible("Aparência", "vidro foto altura mão esquerda direita transparência")) {
+                item(key = "aparencia") {
+                    SettingsCard("Aparência", backdrop) {
+                        SettingsSlider("Intensidade do vidro", glassVeil, 0f..0.45f, onGlassVeil)
+                        SettingsAction(
+                            if (hasPhoto) "Trocar foto do vidro" else "Escolher foto do vidro",
+                            onPickPhoto,
+                        )
+                        if (hasPhoto) SettingsAction("Remover foto do vidro", onRemovePhoto)
+                        SettingsSlider("Altura dos cards", cardHeightPct, 0.60f..0.92f, onCardHeight)
+                        SettingsSegmented(
+                            "Mão do polegar",
+                            listOf("Direita", "Esquerda"),
+                            if (leftHanded) 1 else 0,
+                        ) { onLeftHanded(it == 1) }
+                    }
+                }
+            }
+            if (visible("Tela inicial", "hoje clima compromisso favoritos reordenar limpar")) {
+                item(key = "inicio") {
+                    SettingsCard("Tela inicial", backdrop) {
+                        SettingsToggle("Card Hoje", showHoje, onShowHoje)
+                        SettingsToggle("Clima", weatherOn, onWeather)
+                        SettingsToggle("Próximo compromisso", eventOn, onEvent)
+                        if (favoriteItems.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text("Favoritos", color = InkSoft, fontSize = 13.sp)
+                            favoriteItems.forEach { item ->
+                                val key = when (item) {
+                                    is FavItem.App -> item.app.key
+                                    is FavItem.Fld -> "folder:${item.folder.id}"
+                                }
+                                val label = when (item) {
+                                    is FavItem.App -> item.app.label
+                                    is FavItem.Fld -> item.folder.name
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        label, color = Ink, fontSize = 15.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    SettingsMini("↑") { onMoveFavorite(key, -1) }
+                                    SettingsMini("↓") { onMoveFavorite(key, 1) }
+                                    SettingsMini("✕") { onRemoveFavorite(key) }
+                                }
+                            }
+                            SettingsAction("Limpar favoritos", onClearFavorites)
+                        }
+                    }
+                }
+            }
+            if (visible("Alfabeto e busca", "alfabeto letras busca teclado")) {
+                item(key = "alfabeto") {
+                    SettingsCard("Alfabeto e busca", backdrop) {
+                        SettingsToggle("Alfabeto lateral", alphabetOn, onAlphabet)
+                        SettingsToggle("Busca abre com teclado", searchKeyboard, onSearchKeyboard)
+                    }
+                }
+            }
+            if (visible("Notificações", "notificações centro acesso")) {
+                item(key = "notificacoes") {
+                    SettingsCard("Notificações", backdrop) {
+                        SettingsToggle("Centro de notificações", notifCenterOn, onNotifCenter)
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (notifAccess) "Acesso concedido" else "Acesso não concedido",
+                                color = Ink, fontSize = 15.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = onOpenNotifAccess) {
+                                Text("Abrir", color = Accent)
+                            }
+                        }
+                    }
+                }
+            }
+            if (visible("Animações", "elástico movimento háptica vibração")) {
+                item(key = "animacoes") {
+                    SettingsCard("Animações", backdrop) {
+                        SettingsSegmented(
+                            "Elástico do vidro",
+                            listOf("Desligado", "Sutil", "Normal"),
+                            elastic,
+                        ) { onElastic(it) }
+                        SettingsToggle("Reduzir movimento", reduceMotion, onReduceMotion)
+                        SettingsToggle("Háptica", hapticsOn, onHaptics)
+                    }
+                }
+            }
+            if (visible("Sobre", "sobre versão créditos aurora")) {
+                item(key = "sobre") {
+                    SettingsCard("Sobre", backdrop) {
+                        Text("Aurora V", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        Text("O amanhecer, através do vidro.", color = InkSoft, fontSize = 14.sp)
+                        Text("Versão 0.6.0", color = InkSoft, fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Launcher feito do zero, leve e privado: " +
+                                "nada sai do seu aparelho.",
+                            color = InkSoft, fontSize = 13.sp,
+                        )
+                    }
+                }
+            }
+            item(key = "fim") { Spacer(Modifier.height(26.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCard(
+    title: String,
+    backdrop: GlassBackdrop?,
+    content: @Composable () -> Unit,
+) {
+    CardSurface(Modifier.fillMaxWidth(), backdrop = backdrop, veilBoost = 0.18f) {
+        Column {
+            Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = Ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Switch(
+            checked = value, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Accent,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Ink.copy(alpha = 0.25f),
+                uncheckedBorderColor = Color.Transparent,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun SettingsSlider(
+    label: String, value: Float, range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(label, color = Ink, fontSize = 15.sp)
+        Slider(
+            value = value, onValueChange = onChange, valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = Accent, activeTrackColor = Accent,
+                inactiveTrackColor = Ink.copy(alpha = 0.20f),
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun SettingsSegmented(
+    label: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
+        Text(label, color = Ink, fontSize = 15.sp)
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.White.copy(alpha = 0.25f))
+                .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                .padding(4.dp),
+        ) {
+            options.forEachIndexed { i, opt ->
+                Box(
+                    Modifier.weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (i == selected) Color.White.copy(alpha = 0.75f)
+                            else Color.Transparent
+                        )
+                        .clickable { onSelect(i) }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        opt, fontSize = 14.sp,
+                        color = if (i == selected) Ink else InkSoft,
+                        fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsAction(label: String, onClick: () -> Unit) {
+    Text(
+        label, color = Accent, fontSize = 15.sp,
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onClick() }
+            .padding(vertical = 9.dp),
+    )
+}
+
+@Composable
+private fun SettingsMini(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(34.dp)
+            .clip(RoundedCornerShape(17.dp))
+            .background(Color.White.copy(alpha = 0.30f))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = Ink, fontSize = 15.sp) }
+    Spacer(Modifier.width(6.dp))
 }
