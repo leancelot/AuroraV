@@ -12,16 +12,20 @@ import android.graphics.drawable.Drawable
 import android.app.ActivityManager
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.CalendarContract
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -51,6 +55,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -77,6 +82,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -87,7 +93,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -114,11 +123,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class AppEntry(val label: String, val pkg: String, val cls: String, val icon: Bitmap?) {
+data class AppEntry(val label: String, val norm: String, val pkg: String, val cls: String, val icon: ImageBitmap?) {
     val key: String get() = "$pkg/$cls"
 }
 
-private val CardColor = Color(0xF7FBF7F0)
+// Vidro claro translucido (0.3.1): a foto aparece desfocada atras dos
+// cards; a opacidade sobe no fallback sem blur pra manter o texto legivel.
+private val CardColor = Color(0x85FBF7F0)
 private val Ink = Color(0xFF1D1B16)
 private val InkSoft = Color(0xFF5A554B)
 private val Accent = Color(0xFFB7791F)
@@ -129,11 +140,11 @@ private val Accent = Color(0xFFB7791F)
  * recompor a arvore a cada quadro. Em aparelho fraco/economia de bateria,
  * [reduced] troca as molas por movimento seco, sem overshoot nem brilho.
  */
-private object AuroraPerf { var reduced = false }
+private object AuroraPerf { var reduced = false; var backdropBlur = false }
 
 private fun glassSpring(): AnimationSpec<Float> =
     if (AuroraPerf.reduced) spring(dampingRatio = 1f, stiffness = 520f)
-    else spring(dampingRatio = 0.62f, stiffness = 380f)
+    else spring(dampingRatio = 0.55f, stiffness = 340f)
 
 private fun pressSpring(): AnimationSpec<Float> =
     if (AuroraPerf.reduced) spring(dampingRatio = 1f, stiffness = 900f)
@@ -159,9 +170,104 @@ private fun Modifier.glassEntrance(delayMs: Int = 0): Modifier {
         val v = p.value
         alpha = v.coerceIn(0f, 1f)
         scaleX = 0.97f + 0.03f * v
-        scaleY = 0.82f + 0.18f * v
+        scaleY = 0.76f + 0.24f * v
         translationY = (1f - v) * 36f
         transformOrigin = TransformOrigin(0.5f, 0f)
+    }
+}
+
+
+/** Estado do vidro que estica seguindo o dedo (deslocamento ja amortecido). */
+private class GlassStretchState {
+    val offsetX = Animatable(0f)
+    val offsetY = Animatable(0f)
+}
+
+@Composable
+private fun rememberGlassStretchState(): GlassStretchState = remember { GlassStretchState() }
+
+/**
+ * Vidro que estica: arrastar o card deforma na direcao do dedo (squash &
+ * stretch elastico, origem da transformacao no lado oposto, leve inclinacao
+ * 3D) e ao soltar volta com mola e overshoot visivel. Observa o gesto na
+ * fase inicial e so consome depois do limiar, pra toque/segurar dos filhos
+ * continuarem funcionando. Puxar bem pra cima abre a gaveta (onSwipeUp).
+ */
+@Composable
+private fun Modifier.glassStretchDrag(
+    state: GlassStretchState,
+    onSwipeUp: () -> Unit = {},
+): Modifier {
+    val scope = rememberCoroutineScope()
+    val gesture = if (AuroraPerf.reduced) Modifier else Modifier.pointerInput(state) {
+        val slop = viewConfiguration.touchSlop
+        val swipeUpPx = 140.dp.toPx()
+        awaitPointerEventScope {
+            while (true) {
+                val downEvent = awaitPointerEvent(PointerEventPass.Initial)
+                val down = downEvent.changes.firstOrNull { it.pressed && !it.previousPressed }
+                    ?: continue
+                val id = down.id
+                val start = down.position
+                var lastPos = start
+                var lastTime = down.uptimeMillis
+                var velX = 0f
+                var velY = 0f
+                var dragging = false
+                var totalX = 0f
+                var totalY = 0f
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == id } ?: break
+                    totalX = change.position.x - start.x
+                    totalY = change.position.y - start.y
+                    val dt = (change.uptimeMillis - lastTime).coerceAtLeast(1)
+                    velX = (change.position.x - lastPos.x) / dt * 1000f
+                    velY = (change.position.y - lastPos.y) / dt * 1000f
+                    lastPos = change.position
+                    lastTime = change.uptimeMillis
+                    if (!dragging &&
+                        kotlin.math.hypot(totalX, totalY) > slop
+                    ) dragging = true
+                    if (dragging) {
+                        // Consome pra nao disparar clique do filho ao soltar.
+                        change.consume()
+                        val ox = (totalX * 0.38f).coerceIn(-95f, 95f)
+                        val oy = (totalY * 0.32f).coerceIn(-115f, 95f)
+                        scope.launch { state.offsetX.snapTo(ox) }
+                        scope.launch { state.offsetY.snapTo(oy) }
+                    }
+                    if (!change.pressed) break
+                }
+                if (dragging) {
+                    if (totalY < -swipeUpPx && kotlin.math.abs(totalY) > kotlin.math.abs(totalX)) {
+                        onSwipeUp()
+                    }
+                    val springBack = spring<Float>(dampingRatio = 0.42f, stiffness = 300f)
+                    scope.launch {
+                        state.offsetX.animateTo(0f, springBack, initialVelocity = velX * 0.38f)
+                    }
+                    scope.launch {
+                        state.offsetY.animateTo(0f, springBack, initialVelocity = velY * 0.32f)
+                    }
+                }
+            }
+        }
+    }
+    return this.then(gesture).graphicsLayer {
+        val ox = state.offsetX.value
+        val oy = state.offsetY.value
+        scaleX = 1f + kotlin.math.abs(ox) / 560f - kotlin.math.abs(oy) / 2600f
+        scaleY = 1f + kotlin.math.abs(oy) / 680f - kotlin.math.abs(ox) / 2600f
+        translationX = ox * 0.55f
+        translationY = oy * 0.55f
+        rotationY = (ox / 13f).coerceIn(-7f, 7f)
+        rotationX = (-oy / 17f).coerceIn(-6f, 6f)
+        cameraDistance = 36f
+        transformOrigin = TransformOrigin(
+            when { ox > 2f -> 0.08f; ox < -2f -> 0.92f; else -> 0.5f },
+            when { oy > 2f -> 0.08f; oy < -2f -> 0.92f; else -> 0.5f },
+        )
     }
 }
 
@@ -183,6 +289,18 @@ class MainActivity : ComponentActivity() {
             val am = getSystemService(ActivityManager::class.java)
             (pm?.isPowerSaveMode == true) || (am?.isLowRamDevice == true)
         } catch (_: Exception) { false }
+        // Vidro liquido de verdade: blur do que esta atras da janela
+        // (papel de parede) no Android 12+, quando o sistema permite.
+        // Sem blur, os cards sobem a opacidade (fallback elegante).
+        if (Build.VERSION.SDK_INT >= 31 && !AuroraPerf.reduced) {
+            try {
+                val wm = getSystemService(WindowManager::class.java)
+                if (wm?.isCrossWindowBlurEnabled == true) {
+                    window.setBackgroundBlurRadius(40)
+                    AuroraPerf.backdropBlur = true
+                }
+            } catch (_: Exception) { }
+        }
         setContent {
             MaterialTheme(colorScheme = lightColorScheme()) { AuroraHome() }
         }
@@ -196,20 +314,24 @@ private fun loadApps(context: Context): List<AppEntry> {
     return resolved.mapNotNull { ri ->
         val ai = ri.activityInfo ?: return@mapNotNull null
         if (ai.packageName == context.packageName) return@mapNotNull null
+        val label = ri.loadLabel(pm).toString()
         AppEntry(
-            label = ri.loadLabel(pm).toString(),
+            label = label,
+            norm = normalize(label),
             pkg = ai.packageName,
             cls = ai.name,
-            icon = drawableToBitmap(ri.loadIcon(pm)),
+            // Icone convertido UMA vez no carregamento e cacheado:
+            // nada de recriar bitmap/wrapper a cada recomposicao.
+            icon = drawableToBitmap(ri.loadIcon(pm))?.asImageBitmap(),
         )
     }.distinctBy { it.key }
-        .sortedBy { normalize(it.label) }
+        .sortedBy { it.norm }
 }
 
 private fun drawableToBitmap(d: Drawable?): Bitmap? {
     if (d == null) return null
     return try {
-        val size = 96
+        val size = 72
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         d.setBounds(0, 0, size, size)
@@ -297,22 +419,29 @@ private fun weatherLabel(code: Int?): String = when (code) {
 @Composable
 private fun AuroraHome() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
     val favorites = remember { mutableStateListOf<String>() }
-    var drawerOpen by remember { mutableStateOf(false) }
-    var drawerMounted by remember { mutableStateOf(false) }
-    val drawerProgress = remember { Animatable(0f) }
-    LaunchedEffect(drawerOpen) {
-        if (drawerOpen) {
-            drawerMounted = true
-            drawerProgress.animateTo(1f, glassSpring())
-        } else if (drawerMounted) {
-            drawerProgress.animateTo(0f, glassSpring())
-            drawerMounted = false
+    // Mesma tela, dois estados: home (0) <-> apps (1). Tocar/arrastar no
+    // alfabeto NAO abre outra janela: os cards de vidro esticam e morfam
+    // no lugar (Hoje vira busca, Favoritos vira a lista). Voltar reverte
+    // com a mesma elasticidade; a animacao e interrompivel.
+    var appsMode by remember { mutableStateOf(false) }
+    var appsMounted by remember { mutableStateOf(false) }
+    var autoFocusSearch by remember { mutableStateOf(false) }
+    val morph = remember { Animatable(0f) }
+    LaunchedEffect(appsMode) {
+        if (appsMode) {
+            appsMounted = true
+            morph.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 250f))
+        } else if (appsMounted) {
+            morph.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 250f))
+            appsMounted = false
         }
     }
-    var drawerLetter by remember { mutableStateOf<String?>(null) }
+    var selectedLetter by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val keyboard = LocalSoftwareKeyboardController.current
     var menuApp by remember { mutableStateOf<AppEntry?>(null) }
     var now by remember { mutableStateOf(Date()) }
     var event by remember { mutableStateOf<NextEvent?>(null) }
@@ -323,6 +452,19 @@ private fun AuroraHome() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permTick++ }
 
+    fun openApps(letter: String?, focusSearch: Boolean) {
+        if (letter != null) { selectedLetter = letter; query = "" }
+        autoFocusSearch = focusSearch
+        appsMode = true
+    }
+    fun closeApps() {
+        keyboard?.hide()
+        appsMode = false
+        query = ""
+        selectedLetter = null
+    }
+    BackHandler(enabled = appsMode) { closeApps() }
+
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) { loadApps(context) }
         apps = loaded
@@ -330,7 +472,7 @@ private fun AuroraHome() {
         if (store.isFirstRun()) {
             val preferred = listOf("telefone", "camera", "chrome", "gmail", "whatsapp")
             val picks = preferred.mapNotNull { p ->
-                loaded.firstOrNull { normalize(it.label).contains(p) }
+                loaded.firstOrNull { it.norm.contains(p) }
             }.map { it.key }
             favorites.addAll(picks.ifEmpty { loaded.take(5).map { it.key } })
             store.save(favorites)
@@ -350,139 +492,177 @@ private fun AuroraHome() {
         }
     }
 
-    val favoriteApps = favorites.mapNotNull { k -> apps.firstOrNull { it.key == k } }
+    val favoriteApps = remember(apps, favorites.toList()) {
+        favorites.mapNotNull { k -> apps.firstOrNull { it.key == k } }
+    }
+    val hojeStretch = rememberGlassStretchState()
+    val favStretch = rememberGlassStretchState()
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val screenW = maxWidth
         val screenH = maxHeight
-        val density = LocalDensity.current
-        // 0.3.0: proporcoes medidas da ilustracao aprovada
-        // (aurora-v-layout-aprovado-cards-ajustados): cards com ~78% da
-        // largura, margem esquerda ~7%, Hoje ~28% da altura, vao ~2%,
-        // Favoritos ~48%, margem inferior ~8%. Trilho A-Z a direita
-        // dentro de pilula clara translucida encostada na borda.
+        // Proporcoes da ilustracao aprovada: cards ~78% da largura, margem
+        // esquerda ~7%, Hoje ~28% da altura, vao ~2%, Favoritos ~48%.
+        // No modo apps a coluna estica: Hoje encolhe virando busca e a
+        // lista ocupa o restante, na MESMA coluna de vidro.
         val sideGap = screenW * 0.07f
         val cardWidth = screenW * 0.78f
-        var hojeTopY by remember { mutableStateOf(0) }
-        var favBottomY by remember { mutableStateOf(0) }
-        val columnCenterY = (hojeTopY + favBottomY) / 2
-        var railHeight by remember { mutableStateOf(0) }
+        val topHeight by animateDpAsState(
+            if (appsMode) screenH * 0.13f else screenH * 0.28f,
+            spring(dampingRatio = 0.62f, stiffness = 250f), label = "topCard",
+        )
+        val columnHeight by animateDpAsState(
+            if (appsMode) screenH * 0.88f else screenH * 0.78f,
+            spring(dampingRatio = 0.62f, stiffness = 250f), label = "column",
+        )
+        // Veu suave atras dos cards no modo apps (legibilidade), lido na
+        // fase de desenho: nao recompoe a arvore durante a animacao.
+        Box(
+            Modifier.fillMaxSize()
+                .graphicsLayer { alpha = (morph.value * 0.30f).coerceIn(0f, 0.30f) }
+                .background(Color(0xFF10131F))
+        )
         Column(
             Modifier
-                .graphicsLayer {
-                    // A home comprime, recua e SOME de verdade enquanto a
-                    // gaveta estica por cima (sem fantasma atras da lista).
-                    val v = drawerProgress.value
-                    scaleX = 1f - 0.02f * v
-                    scaleY = 1f - 0.045f * v
-                    alpha = (1f - v * 1.6f).coerceIn(0f, 1f)
-                    translationY = -26f * v
-                    transformOrigin = TransformOrigin(0.5f, 0f)
-                }
                 .statusBarsPadding()
+                .imePadding()
                 .padding(start = sideGap, top = screenH * 0.02f)
                 .width(cardWidth)
-                .height(screenH * 0.78f)
-                .pointerInput(Unit) {
-                    var total = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { total = 0f },
-                        onVerticalDrag = { _, drag -> total += drag },
-                        onDragEnd = { if (total < -60f) drawerOpen = true },
-                    )
-                }
+                .height(columnHeight)
         ) {
-            HojeCard(
-                modifier = Modifier.width(cardWidth)
-                    .height(screenH * 0.28f)
-                    .onGloballyPositioned { hojeTopY = it.positionInParent().y.toInt() }
-                    .glassEntrance(0),
-                now = now,
-                weather = weather,
-                event = event,
-                onTapClock = {
-                    try {
-                        context.startActivity(
-                            Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    } catch (_: Exception) { }
-                },
-                onTapDate = {
-                    permLauncher.launch(
-                        arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.ACCESS_COARSE_LOCATION)
-                    )
-                },
-            )
-            Spacer(Modifier.height(screenH * 0.02f))
-            FavoritosCard(
-                modifier = Modifier.width(cardWidth)
-                    .weight(1f)
-                    .onGloballyPositioned {
-                        favBottomY = (it.positionInParent().y + it.size.height).toInt()
-                    }
-                    .glassEntrance(90),
-                favorites = favoriteApps,
-                onOpen = { launchApp(context, it) },
-                onLongPress = { menuApp = it },
-            )
-        }
-
-        // Trilho da home some junto com ela; a gaveta tem o seu proprio.
-        if (!drawerMounted) {
-            AlphabetRail(
-                pill = true,
-                // Pilula clara translucida encostada na borda direita,
-                // centrada verticalmente na coluna de cards.
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(end = 4.dp)
-                    .width(28.dp)
-                    .height(screenH * 0.56f)
-                    .onSizeChanged { railHeight = it.height }
-                    .offset(y = with(density) {
-                        (columnCenterY - railHeight / 2).coerceAtLeast(0).toDp()
-                    }),
-                onLetter = { letter -> drawerLetter = letter; drawerOpen = true },
-            )
-        }
-
-        if (drawerMounted) {
-            // Veu opaco atras da gaveta: cobre a foto e a home por completo,
-            // pra nenhum texto vazar atras da lista durante/depois da animacao.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = (drawerProgress.value * 1.8f).coerceIn(0f, 1f) }
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xFF141826), Color(0xFF0D1019), Color(0xFF0A0C13))
-                        )
-                    )
-            )
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        // Gaveta nasce comprimida embaixo e estica como vidro.
-                        val v = drawerProgress.value
-                        alpha = v.coerceIn(0f, 1f)
-                        scaleX = 0.96f + 0.04f * v
-                        scaleY = 0.86f + 0.14f * v
-                        translationY = (1f - v) * 110f
-                        transformOrigin = TransformOrigin(0.5f, 1f)
-                    }
+            CardSurface(
+                modifier = Modifier.width(cardWidth).height(topHeight)
+                    .glassEntrance(0)
+                    .then(
+                        if (appsMode) Modifier
+                        else Modifier.glassStretchDrag(hojeStretch) { openApps(null, true) }
+                    ),
+                fillContent = true,
+                stretch = hojeStretch,
             ) {
-            Drawer(
-                apps = apps,
-                favorites = favorites,
-                initialLetter = drawerLetter,
-                onClose = { drawerOpen = false; drawerLetter = null },
-                onOpen = { app -> drawerOpen = false; launchApp(context, app) },
-                onLongPress = { menuApp = it },
-            )
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier.fillMaxSize().graphicsLayer {
+                            val v = morph.value
+                            alpha = (1f - v * 1.7f).coerceIn(0f, 1f)
+                            scaleY = 1f - 0.10f * v
+                            transformOrigin = TransformOrigin(0.5f, 0f)
+                        }
+                    ) {
+                        HojeContent(
+                            now = now,
+                            weather = weather,
+                            event = event,
+                            enabled = !appsMode,
+                            onTapClock = {
+                                try {
+                                    context.startActivity(
+                                        Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                } catch (_: Exception) { }
+                            },
+                            onTapDate = {
+                                permLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.READ_CALENDAR,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    )
+                                )
+                            },
+                        )
+                    }
+                    if (appsMounted) {
+                        Box(
+                            Modifier.fillMaxSize().graphicsLayer {
+                                val v = morph.value
+                                alpha = ((v - 0.25f) * 1.8f).coerceIn(0f, 1f)
+                                scaleY = 0.82f + 0.18f * v
+                                transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            }
+                        ) {
+                            SearchContent(
+                                query = query,
+                                onQuery = { query = it },
+                                letter = selectedLetter,
+                                autoFocus = autoFocusSearch,
+                                enabled = appsMode,
+                                onClose = { closeApps() },
+                                onSearch = {
+                                    apps.firstOrNull {
+                                        query.isBlank() || it.norm.contains(normalize(query))
+                                    }?.let { app -> closeApps(); launchApp(context, app) }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(screenH * 0.02f))
+            CardSurface(
+                modifier = Modifier.width(cardWidth).weight(1f)
+                    .glassEntrance(90)
+                    .then(
+                        if (appsMode) Modifier
+                        else Modifier.glassStretchDrag(favStretch) { openApps(null, true) }
+                    ),
+                fillContent = true,
+                stretch = favStretch,
+            ) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier.fillMaxSize().graphicsLayer {
+                            val v = morph.value
+                            alpha = (1f - v * 1.7f).coerceIn(0f, 1f)
+                            scaleY = 1f + 0.06f * v
+                            transformOrigin = TransformOrigin(0.5f, 1f)
+                        }
+                    ) {
+                        FavoritosContent(
+                            favorites = favoriteApps,
+                            enabled = !appsMode,
+                            onOpen = { launchApp(context, it) },
+                            onLongPress = { menuApp = it },
+                        )
+                    }
+                    if (appsMounted) {
+                        Box(
+                            Modifier.fillMaxSize().graphicsLayer {
+                                val v = morph.value
+                                alpha = ((v - 0.20f) * 1.7f).coerceIn(0f, 1f)
+                                // A lista nasce esticando de baixo, como vidro.
+                                scaleY = 0.86f + 0.14f * v
+                                translationY = (1f - v) * 60f
+                                transformOrigin = TransformOrigin(0.5f, 1f)
+                            }
+                        ) {
+                            AppsListContent(
+                                apps = apps,
+                                favorites = favorites,
+                                query = query,
+                                selectedLetter = selectedLetter,
+                                listState = listState,
+                                enabled = appsMode,
+                                onOpen = { app -> closeApps(); launchApp(context, app) },
+                                onLongPress = { menuApp = it },
+                            )
+                        }
+                    }
+                }
             }
         }
+
+        // Alfabeto ancorado EMBAIXO, na zona do polegar (nunca no topo),
+        // pilula de vidro com A-Z inteiro. Persistente nos dois estados:
+        // tocar/arrastar morfa a mesma tela pra lista da letra.
+        AlphabetRail(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 4.dp, bottom = screenH * 0.09f)
+                .width(30.dp)
+                .height(screenH * 0.62f),
+            onLetter = { letter -> openApps(letter, false) },
+        )
     }
 
     menuApp?.let { app ->
@@ -539,45 +719,203 @@ private fun AuroraHome() {
 }
 
 @Composable
+private fun SearchContent(
+    query: String,
+    onQuery: (String) -> Unit,
+    letter: String?,
+    autoFocus: Boolean,
+    enabled: Boolean,
+    onClose: () -> Unit,
+    onSearch: () -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    var searchFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(autoFocus, enabled) {
+        if (autoFocus && enabled) {
+            delay(180)
+            try { focus.requestFocus() } catch (_: Exception) { }
+        }
+    }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "‹",
+                color = Ink,
+                fontSize = 30.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = enabled) { onClose() }
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQuery,
+                enabled = enabled,
+                placeholder = { Text("Buscar app", color = InkSoft) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                shape = RoundedCornerShape(18.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Ink.copy(alpha = 0.55f),
+                    unfocusedBorderColor = Ink.copy(alpha = 0.22f),
+                    focusedTextColor = Ink,
+                    unfocusedTextColor = Ink,
+                    disabledTextColor = Ink,
+                    focusedContainerColor = Color.White.copy(alpha = 0.35f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.22f),
+                    disabledContainerColor = Color.White.copy(alpha = 0.22f),
+                    cursorColor = Accent,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .onFocusChanged { searchFocused = it.isFocused }
+                    .glassSquash(searchFocused, squashY = 1.05f)
+                    .focusRequester(focus),
+            )
+            if (letter != null && query.isBlank()) {
+                Spacer(Modifier.width(10.dp))
+                Text(letter, color = Accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Arraste no alfabeto ou busque · voltar retorna",
+            color = InkSoft, fontSize = 11.sp,
+            modifier = Modifier.padding(start = 40.dp),
+        )
+    }
+}
+
+@Composable
+private fun AppsListContent(
+    apps: List<AppEntry>,
+    favorites: List<String>,
+    query: String,
+    selectedLetter: String?,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    enabled: Boolean,
+    onOpen: (AppEntry) -> Unit,
+    onLongPress: (AppEntry) -> Unit,
+) {
+    val filtered = remember(apps, query) {
+        if (query.isBlank()) apps
+        else {
+            val q = normalize(query)
+            apps.filter { it.norm.contains(q) }
+                .sortedBy { if (it.norm.startsWith(q)) 0 else 1 }
+        }
+    }
+    val grouped = remember(filtered) {
+        filtered.groupBy { app ->
+            val first = app.norm.firstOrNull()?.uppercaseChar()
+            if (first != null && first in 'A'..'Z') first.toString() else "#"
+        }.toSortedMap()
+    }
+    val flatIndex = remember(grouped) {
+        val map = HashMap<String, Int>(grouped.size * 2)
+        var i = 0
+        grouped.forEach { (letter, list) -> map[letter] = i; i += 1 + list.size }
+        map
+    }
+    // Arrastar no alfabeto rola direto (sem animacao longa por letra):
+    // resposta imediata no dedo, sem engasgar a taxa de quadros.
+    LaunchedEffect(selectedLetter, flatIndex) {
+        val idx = selectedLetter?.let { flatIndex[it] }
+        if (idx != null && query.isBlank()) listState.scrollToItem(idx)
+    }
+    Column(Modifier.fillMaxSize()) {
+        Text("Apps", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth()) {
+            grouped.forEach { (letter, list) ->
+                item(key = "h-$letter", contentType = "header") {
+                    Text(
+                        letter,
+                        color = Accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                }
+                items(list, key = { it.key }, contentType = { "app" }) { app ->
+                    AppListRow(app, favorites.contains(app.key), enabled, onOpen, onLongPress)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CardSurface(
     modifier: Modifier = Modifier,
     fillContent: Boolean = false,
+    stretch: GlassStretchState? = null,
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(28.dp)
+    val glass = AuroraPerf.backdropBlur && !AuroraPerf.reduced
     Box(
         modifier
-            .shadow(14.dp, shape, clip = false)
+            .shadow(18.dp, shape, clip = false)
             .clip(shape)
             .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFAFFFFFF), CardColor, Color(0xF2F1EADD))
+                // Vidro claro translucido: com blur atras, a foto aparece
+                // desfocada; sem blur, opacidade maior mantem a leitura.
+                if (glass) Brush.verticalGradient(
+                    listOf(Color(0xA8FFFFFF), CardColor, Color(0x94F1EADD))
+                ) else Brush.verticalGradient(
+                    listOf(Color(0xF2FFFFFF), Color(0xE8FBF7F0), Color(0xE0F1EADD))
                 )
             )
-            // Borda luminosa fina: clara em cima, quase some embaixo.
+            // Borda luminosa fina com franja de cor (refracao na borda):
+            // branca em cima, rosa/dourado suaves descendo.
             .border(
-                1.dp,
+                1.2.dp,
                 Brush.verticalGradient(
                     listOf(
                         Color.White.copy(alpha = 0.95f),
-                        Color.White.copy(alpha = 0.30f),
-                        Accent.copy(alpha = 0.16f),
+                        Color(0xFFF2B8C6).copy(alpha = 0.45f),
+                        Accent.copy(alpha = 0.35f),
                     )
                 ),
                 shape,
             )
     ) {
+        // Fio interno de luz, como a espessura do vidro.
+        Box(
+            Modifier
+                .matchParentSize()
+                .padding(1.5.dp)
+                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(26.dp))
+        )
         if (!AuroraPerf.reduced) {
-            // Brilho especular sutil descendo do topo, como luz no vidro.
+            // Brilho especular que acompanha o esticar do vidro, lido na
+            // fase de DESENHO (drawBehind): arrastar nao recompoe o card.
             Box(
                 Modifier
                     .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = 0.38f),
-                            0.42f to Color.Transparent,
+                    .drawBehind {
+                        val ox = stretch?.offsetX?.value ?: 0f
+                        val oy = stretch?.offsetY?.value ?: 0f
+                        val mag = (kotlin.math.abs(ox) + kotlin.math.abs(oy)) / 160f
+                        drawRect(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = (0.30f + 0.28f * mag).coerceAtMost(0.58f)),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(size.width * 0.28f + ox * 0.8f, 40f + oy * 0.8f),
+                                radius = size.width * 1.15f,
+                            )
                         )
-                    )
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = 0.26f),
+                                0.42f to Color.Transparent,
+                            )
+                        )
+                    }
             )
         }
         Box(
@@ -588,11 +926,11 @@ private fun CardSurface(
 }
 
 @Composable
-private fun HojeCard(
-    modifier: Modifier = Modifier,
+private fun HojeContent(
     now: Date,
     weather: String?,
     event: NextEvent?,
+    enabled: Boolean,
     onTapClock: () -> Unit,
     onTapDate: () -> Unit,
 ) {
@@ -605,8 +943,7 @@ private fun HojeCard(
     // Clima "12\u00b0 \u00b7 nevoa" -> temperatura + condicao pequena.
     val temp = weather?.substringBefore(" \u00b7")?.trim()
     val condition = weather?.substringAfter(" \u00b7", "")?.trim()?.ifBlank { null }
-    CardSurface(modifier.fillMaxWidth(), fillContent = true) {
-        Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Text("Hoje", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
@@ -632,7 +969,7 @@ private fun HojeCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .glassSquash(clockPressed, squashY = 0.95f)
-                    .clickable(interactionSource = clockInteraction, indication = null) { onTapClock() },
+                    .clickable(enabled = enabled, interactionSource = clockInteraction, indication = null) { onTapClock() },
             )
             val dateInteraction = remember { MutableInteractionSource() }
             val datePressed by dateInteraction.collectIsPressedAsState()
@@ -644,7 +981,7 @@ private fun HojeCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .glassSquash(datePressed, squashY = 0.92f)
-                    .clickable(interactionSource = dateInteraction, indication = null) { onTapDate() },
+                    .clickable(enabled = enabled, interactionSource = dateInteraction, indication = null) { onTapDate() },
             )
             Spacer(Modifier.weight(1f))
             // Divisoria fina e proximo compromisso a esquerda na base,
@@ -667,24 +1004,22 @@ private fun HojeCard(
                 Text("pra ver compromissos e clima", color = InkSoft, fontSize = 12.sp)
             }
         }
-    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FavoritosCard(
-    modifier: Modifier = Modifier,
+private fun FavoritosContent(
     favorites: List<AppEntry>,
+    enabled: Boolean,
     onOpen: (AppEntry) -> Unit,
     onLongPress: (AppEntry) -> Unit,
 ) {
-    CardSurface(modifier.fillMaxWidth(), fillContent = true) {
-        Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
             Text("Favoritos", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             if (favorites.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text(
-                        "Deslize pra cima e segure um app pra favoritar.",
+                        "Toque numa letra ao lado e segure um app pra favoritar.",
                         color = InkSoft, fontSize = 15.sp,
                     )
                 }
@@ -696,18 +1031,18 @@ private fun FavoritosCard(
                     verticalArrangement = Arrangement.SpaceEvenly,
                 ) {
                     favorites.forEach { app ->
-                        AppRow(app, onOpen, onLongPress)
+                        AppRow(app, enabled, onOpen, onLongPress)
                     }
                 }
             }
         }
-    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppRow(
     app: AppEntry,
+    enabled: Boolean = true,
     onOpen: (AppEntry) -> Unit,
     onLongPress: (AppEntry) -> Unit,
 ) {
@@ -719,6 +1054,7 @@ private fun AppRow(
             .glassSquash(pressed)
             .clip(RoundedCornerShape(14.dp))
             .combinedClickable(
+                enabled = enabled,
                 interactionSource = interaction,
                 indication = null,
                 onClick = { onOpen(app) },
@@ -728,16 +1064,14 @@ private fun AppRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (app.icon != null) {
-            // Icone pequeno monocromatico (tinta escura), como o icone de
-            // linha da ilustracao; sem liquid glass nos icones.
+            // Icone real pequeno e legivel (sem tinta: nada de borrao preto).
             Image(
-                app.icon.asImageBitmap(),
+                app.icon,
                 contentDescription = null,
-                Modifier.size(22.dp),
-                colorFilter = ColorFilter.tint(Ink.copy(alpha = 0.82f)),
+                Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)),
             )
         } else {
-            Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(Ink.copy(alpha = 0.18f)))
+            Box(Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)).background(Ink.copy(alpha = 0.18f)))
         }
         Spacer(Modifier.width(14.dp))
         Text(app.label, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -745,193 +1079,111 @@ private fun AppRow(
 }
 
 @Composable
-private fun AlphabetRail(modifier: Modifier = Modifier, pill: Boolean = false, onLetter: (String) -> Unit) {
+private fun AlphabetRail(modifier: Modifier = Modifier, onLetter: (String) -> Unit) {
     val letters = remember { ('A'..'Z').map { it.toString() } + "#" }
     var activeIndex by remember { mutableStateOf(-1) }
+    // Posicao animada do polegar: a ampliacao das letras e lida na fase de
+    // desenho (graphicsLayer/drawBehind), sem 27 animacoes recompondo.
+    val activePos = remember { Animatable(-10f) }
+    val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     fun pick(idx: Int) {
         if (idx != activeIndex) {
             activeIndex = idx
             if (!AuroraPerf.reduced) {
+                scope.launch {
+                    activePos.animateTo(
+                        idx.toFloat(),
+                        spring(dampingRatio = 0.55f, stiffness = 700f),
+                    )
+                }
                 try { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) { }
+            } else {
+                scope.launch { activePos.snapTo(idx.toFloat()) }
             }
             onLetter(letters[idx])
         }
     }
     Column(
         modifier
-            .then(
-                if (pill) Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White.copy(alpha = 0.55f))
-                    .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-                    .padding(vertical = 8.dp)
-                else Modifier
-            )
-            .pointerInput(letters) {
-            detectDragGestures(
-                onDragStart = { offset ->
-                    pick((offset.y / size.height * letters.size).toInt().coerceIn(0, letters.lastIndex))
-                },
-                onDrag = { change, _ ->
-                    pick((change.position.y / size.height * letters.size).toInt().coerceIn(0, letters.lastIndex))
-                },
-                onDragEnd = { activeIndex = -1 },
-                onDragCancel = { activeIndex = -1 },
-            )
-        },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = if (pill) Arrangement.SpaceEvenly else Arrangement.Top,
-    ) {
-        letters.forEachIndexed { index, letter ->
-            val dist = if (activeIndex < 0) 99 else kotlin.math.abs(index - activeIndex)
-            // Letra sob o polegar amplia; vizinhas acompanham, como lupa de vidro.
-            val target = when (dist) { 0 -> 1.65f; 1 -> 1.28f; 2 -> 1.12f; else -> 1f }
-            val letterScale = animateFloatAsState(target, pressSpring(), label = "letter")
-            val isActive = dist == 0
-            Text(
-                letter,
-                color = if (pill) Ink.copy(alpha = if (isActive) 1f else 0.72f) else Color.White.copy(alpha = if (isActive) 1f else 0.75f),
-                fontSize = 11.sp,
-                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                modifier = Modifier
-                    .graphicsLayer { scaleX = letterScale.value; scaleY = letterScale.value }
-                    .clip(RoundedCornerShape(10.dp))
-                    .then(
-                        if (isActive) Modifier
-                            .background(if (pill) Ink.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.22f))
-                            .border(1.dp, if (pill) Ink.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                        else Modifier
-                    )
-                    .clickable { pick(index); activeIndex = -1 }
-                    .padding(horizontal = 6.dp, vertical = 1.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun Drawer(
-    apps: List<AppEntry>,
-    favorites: List<String>,
-    initialLetter: String?,
-    onClose: () -> Unit,
-    onOpen: (AppEntry) -> Unit,
-    onLongPress: (AppEntry) -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
-    var searchFocused by remember { mutableStateOf(false) }
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focus = remember { FocusRequester() }
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    val filtered = remember(apps, query) {
-        if (query.isBlank()) apps
-        else {
-            val q = normalize(query)
-            apps.filter { normalize(it.label).contains(q) }
-                .sortedBy { if (normalize(it.label).startsWith(q)) 0 else 1 }
-        }
-    }
-    val grouped = remember(filtered) {
-        filtered.groupBy { app ->
-            val first = normalize(app.label).firstOrNull()?.uppercaseChar()
-            if (first != null && first in 'A'..'Z') first.toString() else "#"
-        }.toSortedMap()
-    }
-    // Indice plano (cabecalhos + apps) pra rolar ate a letra.
-    val flatIndex = remember(grouped) {
-        val map = mutableMapOf<String, Int>()
-        var i = 0
-        grouped.forEach { (letter, list) -> map[letter] = i; i += 1 + list.size }
-        map
-    }
-    LaunchedEffect(initialLetter, grouped) {
-        val idx = initialLetter?.let { flatIndex[it] }
-        if (idx != null) listState.scrollToItem(idx)
-    }
-    LaunchedEffect(Unit) { try { focus.requestFocus() } catch (_: Exception) { } }
-
-    // Fundo proprio, opaco e legivel (vidro fosco escuro): a gaveta cobre a
-    // tela inteira, sem foto nem home vazando atras da lista.
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
+            .clip(RoundedCornerShape(16.dp))
             .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF161B2B), Color(0xFF10131F), Color(0xFF0B0E16))
+                Color.White.copy(
+                    alpha = if (AuroraPerf.backdropBlur && !AuroraPerf.reduced) 0.34f else 0.62f
                 )
             )
-    ) {
-        val screenW = maxWidth
-        Column(
-            Modifier
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(start = screenW * 0.07f, end = screenW * 0.16f, top = 28.dp)
-                .fillMaxHeight()
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Buscar app", color = Color.White.copy(alpha = 0.6f)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = {
-                    filtered.firstOrNull()?.let(onOpen)
-                }),
-                shape = RoundedCornerShape(18.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color.White.copy(alpha = 0.75f),
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.28f),
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedContainerColor = Color.White.copy(alpha = 0.10f),
-                    unfocusedContainerColor = Color.White.copy(alpha = 0.07f),
-                    cursorColor = Accent,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { searchFocused = it.isFocused }
-                    .glassSquash(searchFocused, squashY = 1.06f)
-                    .focusRequester(focus),
-            )
-            Spacer(Modifier.height(10.dp))
-            LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
-                grouped.forEach { (letter, list) ->
-                    item(key = "h-$letter") {
-                        Text(
-                            letter,
-                            color = Accent,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(vertical = 8.dp),
-                        )
-                    }
-                    items(list, key = { it.key }) { app ->
-                        DrawerRow(app, favorites.contains(app.key), onOpen, onLongPress)
+            .border(1.dp, Color.White.copy(alpha = 0.80f), RoundedCornerShape(16.dp))
+            .padding(vertical = 6.dp)
+            // Gesto unico do trilho inteiro (tocar ou arrastar): sem clique
+            // por letra disputando o gesto nem recompondo a lista.
+            .pointerInput(letters) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val down = awaitPointerEvent().changes
+                            .firstOrNull { it.pressed && !it.previousPressed } ?: continue
+                        val id = down.id
+                        fun indexAt(y: Float): Int =
+                            (y / size.height * letters.size).toInt()
+                                .coerceIn(0, letters.lastIndex)
+                        pick(indexAt(down.position.y))
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == id } ?: break
+                            if (change.pressed) {
+                                change.consume()
+                                pick(indexAt(change.position.y))
+                            } else break
+                        }
+                        activeIndex = -1
+                        scope.launch { activePos.animateTo(-10f, spring(stiffness = 500f)) }
                     }
                 }
-            }
-            TextButton(onClick = { keyboard?.hide(); onClose() }) { Text("Voltar", color = Color.White) }
-            Spacer(Modifier.height(24.dp))
-        }
-        AlphabetRail(
-            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
-            onLetter = { letter ->
-                query = ""
-                flatIndex[letter]?.let { idx -> scope.launch { listState.animateScrollToItem(idx) } }
             },
-        )
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        letters.forEachIndexed { index, letter ->
+            val isActive = index == activeIndex
+            Text(
+                letter,
+                color = Ink.copy(alpha = if (isActive) 1f else 0.72f),
+                fontSize = 10.5.sp,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .wrapContentHeight(Alignment.CenterVertically)
+                    .fillMaxWidth()
+                    .drawBehind {
+                        // Bolha de vidro sob a letra do polegar.
+                        val dist = kotlin.math.abs(index - activePos.value)
+                        if (dist < 0.9f) {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.55f * (1f - dist)),
+                                radius = size.minDimension * 0.72f,
+                            )
+                        }
+                    }
+                    .graphicsLayer {
+                        val dist = kotlin.math.abs(index - activePos.value)
+                        val scale = when {
+                            dist >= 3f -> 1f
+                            else -> 1f + 0.65f * kotlin.math.exp(-dist * dist * 1.4f)
+                        }
+                        scaleX = scale
+                        scaleY = scale
+                    },
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DrawerRow(
+private fun AppListRow(
     app: AppEntry,
     isFavorite: Boolean,
+    enabled: Boolean,
     onOpen: (AppEntry) -> Unit,
     onLongPress: (AppEntry) -> Unit,
 ) {
@@ -943,6 +1195,7 @@ private fun DrawerRow(
             .glassSquash(pressed)
             .clip(RoundedCornerShape(14.dp))
             .combinedClickable(
+                enabled = enabled,
                 interactionSource = interaction,
                 indication = null,
                 onClick = { onOpen(app) },
@@ -952,12 +1205,12 @@ private fun DrawerRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (app.icon != null) {
-            Image(app.icon.asImageBitmap(), contentDescription = null, Modifier.size(26.dp))
+            Image(app.icon, contentDescription = null, Modifier.size(26.dp))
         } else {
             Box(Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)).background(Accent.copy(alpha = 0.35f)))
         }
         Spacer(Modifier.width(14.dp))
-        Text(app.label, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(app.label, color = Ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (isFavorite) {
             Spacer(Modifier.width(8.dp))
             Text("★", color = Accent, fontSize = 12.sp)
