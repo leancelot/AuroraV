@@ -14,7 +14,11 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.app.ActivityManager
+import android.app.PendingIntent
 import android.app.WallpaperManager
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationManagerCompat
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
@@ -38,6 +42,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -204,6 +209,7 @@ private fun rememberGlassStretchState(): GlassStretchState = remember { GlassStr
 private fun Modifier.glassStretchDrag(
     state: GlassStretchState,
     onSwipeUp: () -> Unit = {},
+    onSwipeDown: () -> Unit = {},
 ): Modifier {
     val scope = rememberCoroutineScope()
     val gesture = if (AuroraPerf.reduced) Modifier else Modifier.pointerInput(state) {
@@ -250,6 +256,9 @@ private fun Modifier.glassStretchDrag(
                     if (totalY < -swipeUpPx && kotlin.math.abs(totalY) > kotlin.math.abs(totalX)) {
                         onSwipeUp()
                     }
+                    if (totalY > swipeUpPx && kotlin.math.abs(totalY) > kotlin.math.abs(totalX)) {
+                        onSwipeDown()
+                    }
                     val springBack = spring<Float>(dampingRatio = 0.86f, stiffness = 340f)
                     scope.launch {
                         state.offsetX.animateTo(0f, springBack, initialVelocity = velX * 0.16f)
@@ -276,6 +285,79 @@ private fun Modifier.glassStretchDrag(
         )
     }
 }
+
+/**
+ * Centro de notificacoes proprio (0.4.0), ideia do True Liquid Glass:
+ * deslizar pra baixo na home morfa a mesma tela -- relogio grande
+ * translucido e notificacoes reais em cards de vidro. So funciona com o
+ * acesso a notificacoes concedido pelo usuario nas configuracoes do
+ * Android; sem acesso, a tela explica e leva pra conceder. Sem dado falso.
+ */
+private data class NotifItem(
+    val key: String,
+    val pkg: String,
+    val appLabel: String,
+    val title: String,
+    val text: String,
+    val postTime: Long,
+    val icon: ImageBitmap?,
+    val contentIntent: PendingIntent?,
+    val clearable: Boolean,
+)
+
+private object NotificationStore {
+    var items by mutableStateOf<List<NotifItem>>(emptyList())
+    var listener: AuroraNotificationListener? = null
+}
+
+class AuroraNotificationListener : NotificationListenerService() {
+    override fun onListenerConnected() {
+        NotificationStore.listener = this
+        refresh()
+    }
+
+    override fun onListenerDisconnected() {
+        if (NotificationStore.listener === this) NotificationStore.listener = null
+        NotificationStore.items = emptyList()
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) { refresh() }
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) { refresh() }
+
+    private fun refresh() {
+        val pm = packageManager
+        NotificationStore.items = try {
+            activeNotifications.orEmpty()
+                .filter { it.packageName != packageName && it.isClearable }
+                .sortedByDescending { it.postTime }
+                .map { sbn ->
+                    val extras = sbn.notification.extras
+                    val appLabel = try {
+                        pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString()
+                    } catch (_: Exception) { sbn.packageName }
+                    NotifItem(
+                        key = sbn.key,
+                        pkg = sbn.packageName,
+                        appLabel = appLabel,
+                        title = extras.getCharSequence("android.title")?.toString().orEmpty(),
+                        text = extras.getCharSequence("android.text")?.toString().orEmpty(),
+                        postTime = sbn.postTime,
+                        icon = try {
+                            drawableToBitmap(sbn.notification.smallIcon?.loadDrawable(this))
+                                ?.asImageBitmap()
+                        } catch (_: Exception) { null },
+                        contentIntent = sbn.notification.contentIntent,
+                        clearable = sbn.isClearable,
+                    )
+                }
+        } catch (_: Exception) { emptyList() }
+    }
+}
+
+private fun hasNotificationAccess(context: Context): Boolean = try {
+    NotificationManagerCompat.getEnabledListenerPackages(context)
+        .contains(context.packageName)
+} catch (_: Exception) { false }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -453,6 +535,9 @@ private class FavoritesStore(context: Context) {
         prefs.edit().putString("favorites", keys.joinToString("\n")).apply()
     }
     fun isFirstRun(): Boolean = !prefs.contains("favorites")
+    // Mao do polegar (0.4.0): espelha coluna de cards e alfabeto.
+    fun leftHanded(): Boolean = prefs.getBoolean("left_handed", false)
+    fun saveLeftHanded(v: Boolean) { prefs.edit().putBoolean("left_handed", v).apply() }
 }
 
 private data class NextEvent(val title: String, val begin: Long)
@@ -529,6 +614,21 @@ private fun AuroraHome() {
             appsMounted = false
         }
     }
+    // Centro de notificacoes: deslizar pra baixo morfa a mesma tela.
+    var notifMode by remember { mutableStateOf(false) }
+    var notifMounted by remember { mutableStateOf(false) }
+    val notifMorph = remember { Animatable(0f) }
+    LaunchedEffect(notifMode) {
+        if (notifMode) {
+            notifMounted = true
+            notifMorph.animateTo(1f, spring(dampingRatio = 0.90f, stiffness = 300f))
+        } else if (notifMounted) {
+            notifMorph.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 300f))
+            notifMounted = false
+        }
+    }
+    var leftHanded by remember { mutableStateOf(FavoritesStore(context).leftHanded()) }
+    var showSettings by remember { mutableStateOf(false) }
     var selectedLetter by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -555,6 +655,7 @@ private fun AuroraHome() {
         selectedLetter = null
     }
     BackHandler(enabled = appsMode) { closeApps() }
+    BackHandler(enabled = notifMode) { notifMode = false }
 
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) { loadApps(context) }
@@ -611,7 +712,12 @@ private fun AuroraHome() {
         // lista ocupa o restante, na MESMA coluna de vidro.
         val sideGap = screenW * 0.07f
         val cardWidth = screenW * 0.78f
-        val cardXpx = with(density) { sideGap.toPx() }
+        // Mao esquerda: coluna encosta a direita, alfabeto a esquerda.
+        val cardXpx = if (leftHanded) {
+            screenWpx - with(density) { (sideGap + cardWidth).toPx() }
+        } else {
+            with(density) { sideGap.toPx() }
+        }
         val topYpx = statusTopPx + with(density) { (screenH * 0.02f).toPx() }
         val gapPx = with(density) { (screenH * 0.02f).toPx() }
         val topHeight by animateDpAsState(
@@ -631,9 +737,14 @@ private fun AuroraHome() {
         )
         Column(
             Modifier
+                .align(if (leftHanded) Alignment.TopEnd else Alignment.TopStart)
                 .statusBarsPadding()
                 .imePadding()
-                .padding(start = sideGap, top = screenH * 0.02f)
+                .padding(
+                    start = if (leftHanded) 0.dp else sideGap,
+                    end = if (leftHanded) sideGap else 0.dp,
+                    top = screenH * 0.02f,
+                )
                 .width(cardWidth)
                 .height(columnHeight)
         ) {
@@ -642,7 +753,7 @@ private fun AuroraHome() {
                     .glassEntrance(0)
                     .then(
                         if (appsMode) Modifier
-                        else Modifier.glassStretchDrag(hojeStretch) { openApps(null, true) }
+                        else Modifier.glassStretchDrag(hojeStretch, onSwipeUp = { openApps(null, true) }, onSwipeDown = { notifMode = true })
                     ),
                 fillContent = true,
                 stretch = hojeStretch,
@@ -671,6 +782,7 @@ private fun AuroraHome() {
                                     )
                                 } catch (_: Exception) { }
                             },
+                            onLongPressClock = { showSettings = true },
                             onTapDate = {
                                 permLauncher.launch(
                                     arrayOf(
@@ -713,7 +825,7 @@ private fun AuroraHome() {
                     .glassEntrance(90)
                     .then(
                         if (appsMode) Modifier
-                        else Modifier.glassStretchDrag(favStretch) { openApps(null, true) }
+                        else Modifier.glassStretchDrag(favStretch, onSwipeUp = { openApps(null, true) }, onSwipeDown = { notifMode = true })
                     ),
                 fillContent = true,
                 stretch = favStretch,
@@ -770,16 +882,92 @@ private fun AuroraHome() {
         // tocar/arrastar morfa a mesma tela pra lista da letra.
         AlphabetRail(
             modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 4.dp, bottom = screenH * 0.09f)
+                .align(if (leftHanded) Alignment.BottomStart else Alignment.BottomEnd)
+                .padding(
+                    start = if (leftHanded) 4.dp else 0.dp,
+                    end = if (leftHanded) 0.dp else 4.dp,
+                    bottom = screenH * 0.09f,
+                )
                 .width(30.dp)
                 .height(screenH * 0.62f),
             onLetter = { letter -> openApps(letter, false) },
             backdrop = backdrop,
             backdropOffset = {
-                Offset(screenWpx - with(density) { 34.dp.toPx() }, screenHpx * 0.29f)
+                Offset(
+                    if (leftHanded) with(density) { 4.dp.toPx() }
+                    else screenWpx - with(density) { 34.dp.toPx() },
+                    screenHpx * 0.29f,
+                )
             },
         )
+
+        // Centro de notificacoes morfando na mesma tela (vidro sutil):
+        // relogio grande translucido + cards de vidro das notificacoes.
+        if (notifMounted) {
+            NotificationCenter(
+                now = now,
+                morph = { notifMorph.value },
+                backdrop = backdrop,
+                onClose = { notifMode = false },
+            )
+        }
+    }
+
+    if (showSettings) {
+        Dialog(
+            onDismissRequest = { showSettings = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            CardSurface(
+                Modifier.fillMaxWidth().padding(horizontal = 28.dp)
+            ) {
+                Column {
+                    Text("Aurora V", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(10.dp))
+                    Text("Mão do polegar", color = InkSoft, fontSize = 14.sp)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            leftHanded = false
+                            FavoritesStore(context).saveLeftHanded(false)
+                        }) {
+                            Text(
+                                if (!leftHanded) "● Direita" else "○ Direita",
+                                color = if (!leftHanded) Accent else InkSoft,
+                            )
+                        }
+                        TextButton(onClick = {
+                            leftHanded = true
+                            FavoritesStore(context).saveLeftHanded(true)
+                        }) {
+                            Text(
+                                if (leftHanded) "● Esquerda" else "○ Esquerda",
+                                color = if (leftHanded) Accent else InkSoft,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Deslize pra baixo na tela inicial pro centro de notificações.",
+                        color = InkSoft, fontSize = 13.sp,
+                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            showSettings = false
+                            try {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            } catch (_: Exception) { }
+                        }) { Text("Acesso a notificações", color = InkSoft) }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { showSettings = false }) {
+                            Text("Fechar", color = Accent)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     menuApp?.let { app ->
@@ -1045,6 +1233,7 @@ private fun CardSurface(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HojeContent(
     now: Date,
@@ -1052,6 +1241,7 @@ private fun HojeContent(
     event: NextEvent?,
     enabled: Boolean,
     onTapClock: () -> Unit,
+    onLongPressClock: () -> Unit = {},
     onTapDate: () -> Unit,
 ) {
     val ptBr = Locale("pt", "BR")
@@ -1089,7 +1279,7 @@ private fun HojeContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .glassSquash(clockPressed, squashY = 0.985f)
-                    .clickable(enabled = enabled, interactionSource = clockInteraction, indication = null) { onTapClock() },
+                    .combinedClickable(enabled = enabled, interactionSource = clockInteraction, indication = null, onClick = { onTapClock() }, onLongClick = { onLongPressClock() }),
             )
             val dateInteraction = remember { MutableInteractionSource() }
             val datePressed by dateInteraction.collectIsPressedAsState()
@@ -1338,6 +1528,212 @@ private fun AppListRow(
         if (isFavorite) {
             Spacer(Modifier.width(8.dp))
             Text("★", color = Accent, fontSize = 12.sp)
+        }
+    }
+}
+
+/**
+ * Centro de notificacoes na mesma tela: veu escuro suave, relogio grande
+ * translucido e notificacoes reais em cards de vidro. Tocar abre,
+ * deslizar dispensa, voltar (ou tocar no relogio) reverte elastico.
+ */
+@Composable
+private fun NotificationCenter(
+    now: Date,
+    morph: () -> Float,
+    backdrop: GlassBackdrop?,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val ptBr = Locale("pt", "BR")
+    val time = SimpleDateFormat("HH:mm", ptBr).format(now)
+    val date = SimpleDateFormat("EEEE, d 'de' MMMM", ptBr).format(now)
+        .replaceFirstChar { it.uppercase(ptBr) }
+    val access = remember { hasNotificationAccess(context) }
+    val items = NotificationStore.items
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = (morph() * 0.45f).coerceIn(0f, 0.45f) }
+            .background(Color(0xFF10131F))
+    )
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .graphicsLayer {
+                val v = morph()
+                alpha = v.coerceIn(0f, 1f)
+                scaleY = 0.96f + 0.04f * v
+                translationY = (1f - v) * -36f
+                transformOrigin = TransformOrigin(0.5f, 0f)
+            }
+    ) {
+        Text(
+            time,
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = 76.sp,
+            fontWeight = FontWeight.Light,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .clickable { onClose() },
+        )
+        Text(
+            date,
+            color = Color.White.copy(alpha = 0.75f),
+            fontSize = 15.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(18.dp))
+        when {
+            !access -> {
+                CardSurface(Modifier.fillMaxWidth(), backdrop = backdrop) {
+                    Column {
+                        Text(
+                            "Centro de notificações",
+                            color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Pra mostrar suas notificações aqui, o Aurora V precisa do " +
+                                "acesso a notificações do Android. É você quem concede, " +
+                                "e pode tirar quando quiser.",
+                            color = InkSoft, fontSize = 14.sp,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = onClose) { Text("Agora não", color = InkSoft) }
+                            TextButton(onClick = {
+                                try {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                } catch (_: Exception) { }
+                            }) { Text("Conceder acesso", color = Accent) }
+                        }
+                    }
+                }
+            }
+            items.isEmpty() -> {
+                CardSurface(Modifier.fillMaxWidth(), backdrop = backdrop) {
+                    Text(
+                        "Nenhuma notificação por aqui. Tudo calmo.",
+                        color = InkSoft, fontSize = 15.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            else -> {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(items, key = { it.key }, contentType = { "notif" }) { item ->
+                        NotificationCard(item, backdrop, onClose)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "‹ voltar",
+            color = Color.White.copy(alpha = 0.8f),
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { onClose() }
+                .padding(vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun NotificationCard(item: NotifItem, backdrop: GlassBackdrop?, onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val offsetX = remember(item.key) { Animatable(0f) }
+    val timeText = remember(item.postTime) {
+        SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date(item.postTime))
+    }
+    CardSurface(
+        Modifier
+            .fillMaxWidth()
+            .offset { IntOffset(offsetX.value.toInt(), 0) }
+            .pointerInput(item.key) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        scope.launch {
+                            if (kotlin.math.abs(offsetX.value) > 180f) {
+                                offsetX.animateTo(
+                                    if (offsetX.value > 0) 900f else -900f,
+                                    spring(dampingRatio = 0.90f, stiffness = 300f),
+                                )
+                                try {
+                                    NotificationStore.listener?.cancelNotification(item.key)
+                                } catch (_: Exception) { }
+                            } else {
+                                offsetX.animateTo(
+                                    0f,
+                                    spring(dampingRatio = 0.88f, stiffness = 380f),
+                                )
+                            }
+                        }
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        scope.launch { offsetX.snapTo(offsetX.value + dragAmount) }
+                    },
+                )
+            }
+            .clickable {
+                try { item.contentIntent?.send() } catch (_: Exception) { }
+                onClose()
+            },
+        backdrop = backdrop,
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            if (item.icon != null) {
+                Image(
+                    item.icon,
+                    contentDescription = null,
+                    Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)),
+                )
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        item.appLabel,
+                        color = InkSoft, fontSize = 12.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(timeText, color = InkSoft, fontSize = 12.sp)
+                }
+                if (item.title.isNotBlank()) {
+                    Text(
+                        item.title,
+                        color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (item.text.isNotBlank()) {
+                    Text(
+                        item.text,
+                        color = InkSoft, fontSize = 14.sp,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

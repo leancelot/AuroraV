@@ -28,5 +28,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Centro de notificacoes proprio (0.4.0): so le notificacoes
+             depois que o usuario concede o acesso nas configuracoes. -->
+        <service
+            android:name=".AuroraNotificationListener"
+            android:label="Aurora V Novo"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
